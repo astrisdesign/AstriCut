@@ -487,7 +487,9 @@ article {
     border: 2px solid #2e7d32;
 }
 .axis.offset.stale {
-    border: 2px dashed #e8892c;
+    /* Half the fresh border; the padding keeps the field the same size. */
+    border: 1px solid #e8892c;
+    padding: 1px;
 }
 #tool .row {
     padding: 0;
