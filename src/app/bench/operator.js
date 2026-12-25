@@ -120,7 +120,7 @@ function render() {
           ? 'Measured after Z zero'
           : tool.measured
             ? 'Stale: Z zero changed after measuring'
-            : 'Not measured since Z zero';
+            : '';
     $('probe-note').textContent =
         note || (probe || pending ? '' : probeBlocker('measure'));
     for (const el of document.querySelectorAll('[data-override]'))

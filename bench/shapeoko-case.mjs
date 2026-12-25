@@ -208,7 +208,9 @@ export async function setupCase(page, sim, sensor) {
     await page.locator('#offset').press('Enter');
     assert.equal(await offset(), '1.250');
     assert.equal(await border(), 'stale');
-    await waitText('tool-state', 'Not measured since Z zero');
+    await page.waitForFunction(
+        () => document.getElementById('tool-state').textContent === '',
+    );
     assert.equal(writes().length, count);
     await page.locator('#offset').fill('abc');
     await page.locator('#offset').press('Enter');

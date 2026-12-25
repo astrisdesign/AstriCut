@@ -491,6 +491,10 @@ article {
     border: 1px solid #e8892c;
     padding: 1px;
 }
+#tool-state {
+    /* Keep the line when empty so the buttons do not move. */
+    min-height: 1lh;
+}
 #tool .row {
     padding: 0;
 }
