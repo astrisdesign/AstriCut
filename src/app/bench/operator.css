@@ -306,7 +306,7 @@ select {
 .bar {
     display: flex;
     flex-wrap: wrap;
-    align-items: stretch;
+    align-items: center;
     gap: 0.45rem;
     padding: 0.5rem 0.65rem;
     border-top: 1px solid #414141;
@@ -330,36 +330,49 @@ select {
     font-weight: 600;
     color: #ffc49a;
 }
+/* The axes take their own row so the readouts can be large at every width. */
 .axes {
     display: flex;
+    flex-basis: 100%;
     gap: 0.45rem;
 }
 .axis {
-    display: grid;
-    gap: 0.25rem;
-}
-.axis output {
     display: flex;
-    gap: 0.4rem;
-    padding: 0.2rem 0.45rem;
+    flex: 1;
+    min-width: 0;
     border: 1px solid #535d60;
     border-radius: 5px;
     background: #1c2225;
+    /* Sized so a signed value such as -850.000 fills the field at any bar width. */
+    font-size: clamp(1.05rem, 5.8cqi - 0.75rem, 2.4rem);
+}
+.axis output {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.1rem 0.45rem;
+    border-right: 1px solid #535d60;
     user-select: all;
-    font: 600 1.05rem ui-monospace, Consolas, monospace;
+    font: 600 1em ui-monospace, Consolas, monospace;
     font-variant-numeric: tabular-nums;
-    /* Fits a signed value such as -850.000 without resizing as it changes. */
-    min-width: 12ch;
     justify-content: flex-end;
+    white-space: nowrap;
 }
 .axis output::before {
     content: attr(data-axis);
     color: #ffc49a;
     margin-right: auto;
 }
-.axis button,
+.axis button {
+    border: 0;
+    border-radius: 0 4px 4px 0;
+    background: #2a3033;
+    padding: 0 0.45em;
+    min-width: 2.3rem;
+    font-size: max(1.15rem, 0.65em);
+}
 .bar .tall {
-    padding: 0.15rem 0.5rem;
     font-size: 1.05rem;
 }
 .legend {
@@ -426,30 +439,19 @@ header h1 {
     }
 }
 #job {
-    flex: 1 1 9rem;
-    align-self: center;
+    flex: 1 1 5rem;
     min-height: 0;
     padding: 0 0.2rem;
 }
 article {
     container-type: inline-size;
 }
-/* When the bar wraps, the status fills the first row beside the work system. */
-@container (max-width: 860px) {
-    .bar {
-        row-gap: 0;
+/* Too narrow for three fields in a row: stack them. */
+@container (max-width: 440px) {
+    .axes {
+        flex-direction: column;
     }
-    #job,
-    .bar::after {
-        order: 1;
-    }
-    .bar::after {
-        content: "";
-        flex-basis: 100%;
-    }
-    .axes,
-    #home {
-        order: 2;
-        margin-top: 0.45rem;
+    .axis {
+        font-size: 1.6rem;
     }
 }
