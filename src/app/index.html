@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AstriCut</title>
+    <link rel="stylesheet" href="./bench/operator.css" />
+  </head>
+  <body>
+    <header>
+      <b class="mark" aria-hidden="true">A</b>
+      <h1>AstriCut</h1>
+      <i>1.6.6</i>
+    </header>
+    <section class="strip">
+      <strong id="machine">Disconnected</strong><span id="units">mm</span
+      ><span class="sim">SIMULATED</span
+      ><button id="hold" disabled>Hold · controlled deceleration</button
+      ><button id="resume" disabled>Resume</button>
+    </section>
+    <main>
+      <article>
+        <h2>
+          Toolpath preview
+          <label class="button"
+            >Load file<input
+              type="file"
+              id="file"
+              disabled
+              accept=".nc,.gcode,.tap,.cnc,.gc,.txt"
+          /></label>
+        </h2>
+        <div id="canvas">
+          <small id="bounds"></small
+          ><svg id="preview" aria-label="XY linear toolpath preview"></svg>
+          <p id="empty">Load a file to preview it</p>
+        </div>
+        <footer>
+          <span id="name">No file loaded</span
+          ><button id="start" disabled>Start job</button>
+        </footer>
+        <output id="job">Connect to the simulator to start a job.</output>
+      </article>
+      <aside>
+        <section>
+          <nav aria-label="Connection panel">
+            <button id="connection-tab" aria-pressed="true">Connection</button
+            ><button id="keys-tab" aria-pressed="false">Key bindings</button>
+          </nav>
+          <div id="key-help" class="pad" hidden>
+            Hold an arrow key to jog X or Y. Release the key or leave the window
+            to cancel.
+          </div>
+          <div id="connection-panel" class="pad">
+            <div>Grbl 1.1 · TCP</div>
+            <code>127.0.0.1:9236</code><button id="connect">Connect</button>
+          </div>
+        </section>
+        <section>
+          <h2>Machine position</h2>
+          <div class="pad">
+            <code id="position">X — Y — Z —</code
+            ><button id="zero" disabled>Zero work X/Y</button>
+          </div>
+        </section>
+        <section class="console">
+          <h2>Controller traffic <button id="clear">Clear</button></h2>
+          <button id="error-detail" hidden></button
+          ><code id="source-line" hidden></code>
+          <pre id="log" aria-live="off"></pre>
+          <form id="mdi">
+            <input
+              id="command"
+              aria-label="Manual command"
+              placeholder="MDI command"
+              disabled
+            /><button id="send" disabled>Send</button>
+          </form>
+        </section>
+      </aside>
+    </main>
+    <script type="module" src="./bench/operator.js"></script>
+  </body>
+</html>

@@ -1,0 +1,47 @@
+node_modules
+npm-debug.log
+package-lock.json
+!bench/package-lock.json
+/.nyc_output
+/coverage
+/dist
+/docs
+/output
+/releases
+.idea
+electron-builder.yml
+.DS_Store
+# yarn.lock and src/yarn.lock are committed: CI installs with Yarn Classic
+# --frozen-lockfile so release builds can't drift (see .github/actions/setup-build).
+yarn-error.log
+gsender_server_log.txt
+
+# Sentry Auth Token
+.env.sentry-build-plugin
+cypress.env.json
+# Sentry Config File
+.env.sentry-build-plugin
+
+# Sentry Config File
+.env.sentry-build-plugin
+
+src/app/src/routeTree.gen.ts
+src/app/src/application.css
+.env
+/docs/performance/
+# Cypress artifacts
+cypress/screenshots/
+cypress/videos/
+cypress/results/
+cypress/reports/
+cypress/Reports/
+cypress/downloads/
+
+plugins/**/ui/*
+packages/plugin-sdk/dist
+
+/.claude
+CLAUDE.md
+android/
+.env.*
+*.log

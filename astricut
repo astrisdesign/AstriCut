@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "$(realpath "$0")")"
+export PATH="$HOME/.local/astricut-tools/node_modules/.bin:$PWD/node_modules/.bin:$PATH"
+export NODE_ENV=development
+built=false
+services=false
+for arg in "$@"; do
+    case "$arg" in
+        --built) built=true ;;
+        --services) services=true ;;
+        *) echo "Usage: astricut [--built] [--services]" >&2; exit 2 ;;
+    esac
+done
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/AstriCut"
+exec 9>"${XDG_CONFIG_HOME:-$HOME/.config}/AstriCut/bench.lock"
+flock -n 9 || { echo "AstriCut is already running." >&2; exit 1; }
+pids=()
+cleanup() {
+    local pid
+    for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+    wait || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+if $built; then
+    if [[ ! -f output/renderer/index.html || ! -f output/server-cli.js ]]; then npm run build; fi
+else
+    node esbuild.config.js --prebuild-only
+    node esbuild.config.js --target=all
+    node bench/build-preview.cjs
+fi
+node bench/grbl.mjs & pids+=($!)
+apiport=8106
+if $built; then apiport=5176; fi
+node bin/gsender -H 127.0.0.1 -p "$apiport" & pids+=($!)
+if ! $built; then
+    (cd src/app && exec vite) & pids+=($!)
+fi
+for ((i=0;i<120;i++)); do
+    for pid in "${pids[@]}"; do kill -0 "$pid" || exit 1; done
+    if curl -fsS "http://127.0.0.1:$apiport/socket.io/?EIO=4&transport=polling" -o /dev/null 2>/dev/null && curl -fsS http://127.0.0.1:5176 -o /dev/null 2>/dev/null; then
+        if ! $services; then
+            if [[ -d /mnt/c/Windows ]]; then
+                winlocal=$(/mnt/c/Windows/System32/cmd.exe /d /c "echo %LOCALAPPDATA%" 2>/dev/null | tr -d '\r' | tail -1)
+                native="$(wslpath -u "$winlocal")/AstriCut/runtime-38.8.6/electron.exe"
+                [[ -x "$native" ]] || bash bench/install-windows-runtime.sh
+                "$native" "$(wslpath -w "$PWD/bench/window.cjs")" &
+            else
+                electron bench/window.cjs &
+            fi
+            pids+=($!)
+        fi
+        wait -n "${pids[@]}"
+        exit $?
+    fi
+    sleep .1
+done
+echo 'AstriCut services failed to start.' >&2
+exit 1

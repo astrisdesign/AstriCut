@@ -1,2 +1,66 @@
 # AstriCut
-Gcode sender for CNC machinery.
+
+Gcode sender for CNC machinery. This version runs a Grbl 1.1 simulator bench on Windows with WSL. The Windows Electron window uses gSender v1.6.6’s controller, TCP transport, character-counting sender and visualization worker. The operator view projects the toolpath onto XY. The server accepts only the loopback simulator at 127.0.0.1:9236.
+
+## Launch and edit
+
+After setup, run from the checkout in WSL:
+
+```bash
+./astricut
+```
+
+Click **Connect**, select **Load file**, open `fixtures/metric.nc` or `fixtures/inch.nc`, then select **Start job**. Both files describe a 25.40 × 12.70 mm rectangle. The console shows controller traffic. Select an error’s line number to inspect the rejected command. Close the window to stop the services.
+
+Edit `src/app/bench/operator.css` for the skin, `src/app/index.html` for layout and `src/app/bench/operator.js` for interactions. Vite refreshes the running view. Close the app and relaunch after server or visualization-worker changes.
+
+To run the compiled renderer, append `--built` to the launch command. It uses the existing build under `output/`, building once if missing. To rebuild after an edit:
+
+```bash
+export PATH="$HOME/.local/astricut-tools/node_modules/.bin:$PATH"
+npm run build
+./astricut --built
+```
+
+Both modes start the simulator. The compiled mode serves the renderer and Socket.IO on 127.0.0.1:5176. In edit mode Vite serves that address and proxies the socket to 127.0.0.1:8106. The native window uses %APPDATA%\AstriCut. The WSL server uses ~/.astricut_rc. The launcher and Electron each enforce one AstriCut instance.
+
+## Set up a checkout
+
+On x64 Windows with WSL and Windows interop enabled, open a WSL shell with Git, npm, curl, unzip, flock and native Node build tools installed. Clone onto the WSL filesystem:
+
+```bash
+git clone https://github.com/astrisdesign/AstriCut.git
+cd AstriCut
+npm install --prefix "$HOME/.local/astricut-tools" node@24.21.0 yarn@1.22.22
+export PATH="$HOME/.local/astricut-tools/node_modules/.bin:$PATH"
+CYPRESS_INSTALL_BINARY=0 yarn install --frozen-lockfile
+bash bench/install-windows-runtime.sh
+npm --prefix bench ci
+npm run build
+```
+
+The setup script checks the official Windows Electron archive against the SHA-256 supplied by the pinned Electron package. It installs under %LOCALAPPDATA%\AstriCut. The Windows runtime, generated bundles and dependencies stay outside git.
+
+## Verification
+
+Close AstriCut before running the socket suite. The harness starts its own API, renderer and simulator, uses a temporary server profile, and runs all twelve cases twice. A failure exits nonzero and prints the case, observed job state and last controller lines.
+
+```bash
+export PATH="$HOME/.local/astricut-tools/node_modules/.bin:$PATH"
+bench/node_modules/.bin/playwright-core install chromium
+# To use an existing Chromium installation, set ASTRICUT_CHROME to its executable.
+node bench/acceptance.mjs
+yarn test --runInBand
+```
+
+`bench/reference.mjs` records the clean-job bytes. Run it with WSL Node for AstriCut or with Windows Node and `--installed` for the installed gSender 1.6.6 server. The reference harness opens the shipped server bundle under its Electron runtime in Node mode and supplies a temporary profile path. It never opens a COM port.
+
+`bench/window-smoke.mjs` exercises the Windows window with `./astricut --services` running. It accepts a screenshot output directory and optional `--hmr`, which temporarily changes and restores the operator stylesheet.
+
+The laptop passed all twelve simulator cases in two consecutive rounds. The upstream Jest suite reported 227 passing and three skipped tests. The clean comparison matched all 666 program bytes across 45 lines. The remaining bytes were periodic Grbl status and parser-state queries.
+
+## Provenance and scope
+
+Modified from Sienci Labs’ gSender v1.6.6, commit `45eedd4b51e7f81df8c9fa4ba47adfaef20e275e`. Astris Design adapted the operator view, launcher and simulator bench in December 2026. The software is GPL-3.0-only. See LICENSE, COPYING and THIRD-PARTY-NOTICES for gSender and CNCjs attribution. The dark palette follows the observed AstriSense Pro view. The mark is plain lettering. Firmware binaries, vendor artwork, the tool mesh and private Astris assets are excluded.
+
+This build qualifies the simulated Grbl workflow. Real COM/USB, machine motion and grblHAL remain unqualified. PLAN.md records the reviewed scope and the later bench milestones.

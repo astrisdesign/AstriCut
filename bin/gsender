@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+
+const launchServer = (process.env.NODE_ENV === 'development')
+    ? require('../output/server-cli')
+    : require('../dist/gsender/server-cli');
+
+launchServer().catch(err => {
+    console.error('Error:', err);
+});

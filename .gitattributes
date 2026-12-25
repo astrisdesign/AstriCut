@@ -1,0 +1,4 @@
+# Normalize line endings to LF on checkout (including Windows CI/dev machines).
+* text=auto eol=lf
+
+cypress/dashboard/report/index.html merge=ours

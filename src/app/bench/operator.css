@@ -1,0 +1,225 @@
+:root {
+    color-scheme: dark;
+    font: 14px system-ui;
+    color: #eee;
+    background: #1e1e1e;
+}
+* {
+    box-sizing: border-box;
+}
+body {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+}
+header,
+.strip,
+footer,
+h2,
+form {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+}
+header {
+    padding: 0.45rem 1rem;
+    border-bottom: 1px solid #454545;
+}
+h1 {
+    flex: 1;
+    text-align: center;
+    font-size: 1.5rem;
+    margin: 0;
+}
+.mark {
+    font-size: 1.5rem;
+    color: #fff;
+    background: #86222e;
+    padding: 0 0.45rem;
+}
+.strip {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: #252525;
+    padding: 0.55rem 0.8rem;
+    flex-wrap: wrap;
+}
+.sim {
+    color: #ffc59f;
+    font-size: 0.8rem;
+    letter-spacing: 0.06em;
+    margin-right: auto;
+}
+button,
+.button,
+input {
+    font: inherit;
+    color: inherit;
+    border: 1px solid #565656;
+    background: #303030;
+    border-radius: 5px;
+    padding: 0.35rem 0.55rem;
+}
+button,
+.button {
+    cursor: pointer;
+}
+button:hover:enabled,
+.button:hover {
+    background: #414141;
+}
+button:disabled {
+    opacity: 0.43;
+    cursor: default;
+}
+.button input {
+    width: 1px;
+    opacity: 0;
+    position: absolute;
+}
+.button:focus-within {
+    outline: 2px solid white;
+}
+main {
+    display: grid;
+    grid-template-columns: minmax(0, 1.65fr) minmax(215px, 1fr);
+    gap: 0.65rem;
+    padding: 0.65rem;
+    flex: 1;
+    min-height: 0;
+}
+article,
+aside section {
+    border: 1px solid #414141;
+    background: #252525;
+    border-radius: 7px;
+    overflow: hidden;
+}
+article,
+aside,
+.console {
+    display: flex;
+    flex-direction: column;
+}
+aside {
+    gap: 0.65rem;
+    min-width: 0;
+}
+h2 {
+    background: #2a2a2a;
+    border-bottom: 1px solid #414141;
+    font-size: 1rem;
+    margin: 0;
+    padding: 0.45rem 0.7rem;
+    justify-content: space-between;
+}
+#canvas {
+    min-height: 180px;
+    position: relative;
+    flex: 1;
+    background-color: #202020;
+    background-image:
+        linear-gradient(#303030 1px, transparent 1px),
+        linear-gradient(90deg, #303030 1px, transparent 1px);
+    background-size: 24px 24px;
+}
+svg {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+}
+#empty {
+    position: absolute;
+    inset: 40% 0 auto;
+    text-align: center;
+    color: #ccc;
+}
+footer,
+.pad,
+form,
+output {
+    padding: 0.6rem;
+}
+.pad {
+    display: grid;
+    gap: 0.4rem;
+}
+.pad button {
+    justify-self: start;
+}
+footer {
+    justify-content: space-between;
+}
+output {
+    min-height: 2.6rem;
+    color: #e3c9bd;
+}
+.console {
+    flex: 1;
+}
+pre {
+    height: 7rem;
+    max-height: 24vh;
+    flex: 1;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin: 0.5rem;
+    font-size: 0.82rem;
+}
+form input {
+    width: 0;
+    flex: 1;
+}
+@media (max-width: 560px) {
+    main {
+        grid-template-columns: 1fr;
+    }
+    .strip {
+        font-size: 0.85rem;
+    }
+}
+
+#bounds {
+    position: absolute;
+    bottom: 0.6rem;
+    left: 0.7rem;
+    color: #bbb;
+}
+
+[hidden] {
+    display: none !important;
+}
+nav {
+    display: flex;
+    background: #2a2a2a;
+    border-bottom: 1px solid #414141;
+    padding: 0 0.3rem;
+}
+nav button {
+    border: 0;
+    border-radius: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    padding: 0.55rem 0.4rem;
+}
+nav button[aria-pressed="true"] {
+    border-bottom-color: #bf5967;
+    font-weight: 600;
+}
+@media (max-height: 550px) and (min-width: 561px) {
+    :root {
+        font-size: 12px;
+    }
+    main {
+        min-height: 0;
+    }
+    #canvas {
+        min-height: 100px;
+    }
+    .pad {
+        gap: 0.25rem;
+    }
+}
