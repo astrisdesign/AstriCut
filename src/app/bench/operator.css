@@ -15,7 +15,6 @@ body {
 }
 header,
 .strip,
-footer,
 h2,
 form {
     display: flex;
@@ -136,7 +135,6 @@ svg {
     text-align: center;
     color: #ccc;
 }
-footer,
 .pad,
 form,
 output {
@@ -148,9 +146,6 @@ output {
 }
 .pad button {
     justify-self: start;
-}
-footer {
-    justify-content: space-between;
 }
 output {
     min-height: 2.6rem;
@@ -251,9 +246,6 @@ nav button[aria-pressed="true"] {
     color: #9bb9c1;
     font-size: 0.8rem;
 }
-.legend b {
-    color: #ffba85;
-}
 #canvas {
     min-height: 240px;
 }
@@ -288,9 +280,133 @@ select {
     border-radius: 4px;
     padding: 0.25rem;
 }
-#start:enabled {
+/* Machine controls sit directly under the toolpath, within its width. */
+.files {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.45rem 0.65rem;
+    border-bottom: 1px solid #414141;
+    min-width: 0;
+}
+#program-warnings {
+    padding: 0.4rem 0.65rem;
+    color: #ffc477;
+}
+#name {
+    font-weight: 600;
+}
+#name,
+#progress {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#progress {
+    margin-left: auto;
+    color: #bbb;
+    font-variant-numeric: tabular-nums;
+}
+.bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.5rem 0.65rem;
+    border-top: 1px solid #414141;
+}
+.bar .big {
+    font-weight: 600;
+    min-width: 5.2rem;
+}
+#run:enabled {
     background: #3a594d;
     border-color: #688d7a;
+}
+#run.running:enabled {
+    background: #5a4a2a;
+    border-color: #a8884f;
+}
+#stop {
+    background: #3a2826;
+}
+#wcs {
+    font-weight: 600;
+    color: #ffc49a;
+}
+/* The axes take their own row so the readouts can be large at every width. */
+.axes {
+    display: flex;
+    flex-basis: 100%;
+    gap: 0.45rem;
+}
+.axis {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    border: 1px solid #535d60;
+    border-radius: 5px;
+    background: #1c2225;
+    /* Sized so a signed value such as -850.000 fills the field at any bar width. */
+    font-size: clamp(1.05rem, 5.8cqi - 0.75rem, 2.4rem);
+}
+.axis output {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.1rem 0.45rem;
+    border-right: 1px solid #535d60;
+    user-select: all;
+    font:
+        600 1em ui-monospace,
+        Consolas,
+        monospace;
+    font-variant-numeric: tabular-nums;
+    justify-content: flex-end;
+    white-space: nowrap;
+}
+.axis output::before {
+    content: attr(data-axis);
+    color: #ffc49a;
+    margin-right: auto;
+}
+.axis button {
+    border: 0;
+    border-radius: 0 4px 4px 0;
+    background: #2a3033;
+    padding: 0 0.45em;
+    min-width: 2.3rem;
+    font-size: max(1.15rem, 0.65em);
+}
+.bar .tall {
+    font-size: 1.05rem;
+}
+.legend {
+    position: absolute;
+    right: 0.7rem;
+    bottom: 0.5rem;
+    z-index: 1;
+    pointer-events: none;
+    gap: 0.8rem;
+    padding: 0;
+}
+.legend b {
+    font-weight: inherit;
+    color: inherit;
+}
+.legend i {
+    display: inline-block;
+    width: 18px;
+    vertical-align: middle;
+    margin-right: 0.3rem;
+    border-top: 3px solid #ff9a45;
+}
+.legend i.done {
+    border-top: 1px solid #9c7f6c;
+}
+.legend i.rapid {
+    border-top: 1px dashed #86aeba;
 }
 @media (min-width: 561px) {
     body {
@@ -328,4 +444,139 @@ header h1 {
     #workpos {
         font-size: 0.82rem;
     }
+}
+#job {
+    flex: 1 1 5rem;
+    min-height: 0;
+    padding: 0 0.2rem;
+}
+article {
+    container-type: inline-size;
+}
+/* Too narrow for three fields in a row: stack them. */
+@container (max-width: 440px) {
+    .axes {
+        flex-direction: column;
+    }
+    .axis {
+        font-size: 1.6rem;
+    }
+}
+/* Tool offset: an editable field in the DRO style. */
+.pad .axis.offset {
+    font-size: 1.6rem;
+    gap: 0;
+    border-width: 2px;
+}
+.axis.offset span {
+    color: #ffc49a;
+    font:
+        600 1em ui-monospace,
+        Consolas,
+        monospace;
+    padding: 0.1rem 0.45rem;
+}
+.axis.offset input {
+    flex: 1;
+    min-width: 0;
+    width: 0;
+    border: 0;
+    background: transparent;
+    text-align: right;
+    font:
+        600 1em ui-monospace,
+        Consolas,
+        monospace;
+    font-variant-numeric: tabular-nums;
+    padding: 0.1rem 0.45rem;
+}
+.axis.offset input:focus {
+    outline: none;
+}
+.axis.offset:focus-within {
+    outline: 2px solid white;
+}
+.axis.offset.fresh {
+    border: 2px solid #2e7d32;
+}
+.axis.offset.stale {
+    /* Half the fresh border; the padding keeps the field the same size. */
+    border: 1px solid #e8892c;
+    padding: 1px;
+}
+#tool-state {
+    /* Keep the line when empty so the buttons do not move. */
+    min-height: 1lh;
+}
+#tool .row {
+    padding: 0;
+}
+#tool .row button {
+    flex: 1;
+}
+
+.brand {
+    width: 38px;
+    height: 30px;
+}
+.settings-host {
+    position: relative;
+}
+.settings-host > .cog {
+    position: absolute;
+    top: 3px;
+    right: 4px;
+    z-index: 1;
+}
+.settings-host > :is(h2, nav, details, .files),
+header.settings-host,
+.strip.settings-host,
+.bar.settings-host {
+    padding-right: 40px;
+}
+.strip.settings-host {
+    position: sticky;
+}
+.cog {
+    width: 29px;
+    height: 28px;
+    padding: 0;
+}
+#settings {
+    position: fixed;
+    inset: 5.6rem 0.75rem auto auto;
+    margin: 0;
+    z-index: 5;
+    width: min(300px, 90vw);
+    background: #282828;
+    color: inherit;
+    border: 1px solid #777;
+    border-radius: 7px;
+}
+#settings > div {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 1rem;
+}
+#settings output {
+    display: block;
+}
+#setter-settings label {
+    display: block;
+    margin-top: 0.75rem;
+}
+
+.setter-coordinates {
+    align-items: flex-end;
+    display: flex;
+    gap: 0.35rem;
+    margin-bottom: 0.5rem;
+}
+.setter-coordinates label {
+    flex: 1;
+    min-width: 0;
+}
+.setter-coordinates input {
+    width: 100%;
 }

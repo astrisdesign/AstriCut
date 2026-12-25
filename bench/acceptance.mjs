@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { displayUnitsCase } from './display-units-case.mjs';
 import { setupCase } from './shapeoko-case.mjs';
 import { simulator } from './grbl.mjs';
 
@@ -54,11 +55,14 @@ const apiUrl = 'http://127.0.0.1:8106',
 let browser;
 const cases = [
     'shapeoko setup',
+    'display units',
     'clean',
     'buffer pressure',
     'error on line',
     'alarm',
     'hold and resume',
+    'pendant hold',
+    'power cut',
     'socket drop',
     'reconnect',
     'split replies',
@@ -96,6 +100,8 @@ try {
                 alarm: 'alarm',
                 'socket drop': 'drop',
                 reconnect: 'drop',
+                'power cut': 'power',
+                'pendant hold': 'pendant',
             }[name];
             const sensor = {trip:-3.5};
             const sim = simulator({
@@ -144,8 +150,8 @@ try {
                     await until(
                         async () =>
                             (await page.locator('#empty[hidden]').count()) === 1 &&
-                            (await page.locator('#units').innerText()) ===
-                                (f === 'inch' ? 'in' : 'mm'),
+                            (await page.locator('#name').innerText()).includes(f + '.nc') &&
+                            (await page.locator('#bounds').innerText()).includes('25.40'),
                         'preview',
                     );
                     assert.equal(
@@ -160,7 +166,9 @@ try {
                     'connected Idle',
                 );
                 await delay(700);
-                if (name === 'shapeoko setup') {
+                if (name === 'display units') {
+                    await displayUnitsCase(page, sim);
+                } else if (name === 'shapeoko setup') {
                     await setupCase(page, sim, sensor);
                 } else if (name === 'jog focus loss') {
                     await page.keyboard.down('ArrowRight');
@@ -168,6 +176,7 @@ try {
                         () => sim.trace.lines.some((l) => l.startsWith('$J=')),
                         'jog command',
                     );
+                    await until(() => sim.trace.lines.filter(l => l.includes('X10.000 F4000')).length >= 2, 'held jog continues');
                     await page.evaluate(() =>
                         window.dispatchEvent(new Event('blur')),
                     );
@@ -175,6 +184,23 @@ try {
                         () => sim.trace.realtime.includes(133),
                         'jog cancel',
                     );
+                    await page.keyboard.up('ArrowRight');
+                    await until(async () => (await page.locator('#machine').innerText()) === 'Idle', 'jog settled');
+                    await page.keyboard.down('PageDown');
+                    await until(() => sim.trace.lines.some(l => l.includes('Z-1.000 F300')), 'Z keyboard jog');
+                    sensor.contact = true;
+                    await until(() => sim.trace.realtime.filter(b => b === 133).length >= 2, 'probe contact cancels');
+                    await page.keyboard.up('PageDown');
+                    await until(async () => (await page.locator('#machine').innerText()) === 'Idle', 'contact settled');
+                    const count = sim.trace.lines.filter(l => l.startsWith('$J=')).length;
+                    assert(await page.locator('[data-jog="Z−"]').isDisabled());
+                    await page.keyboard.press('PageDown');
+                    await delay(300);
+                    assert.equal(sim.trace.lines.filter(l => l.startsWith('$J=')).length, count);
+                    await page.keyboard.down('PageUp');
+                    await until(() => sim.trace.lines.some(l => l.includes('Z1.000 F300')), 'retract allowed');
+                    await page.keyboard.up('PageUp');
+                    await until(() => sim.trace.realtime.filter(b => b === 133).length >= 3, 'release cancels');
                 } else {
                     const lines = Array.from(
                         { length: 45 },
@@ -185,7 +211,7 @@ try {
                         mimeType: 'text/plain',
                         buffer: Buffer.from((name === 'error on line' ? '\n' : '') + lines.join('\n')),
                     });
-                    await page.locator('#start').click();
+                    await page.locator('#run').click();
                     await until(() => moves().length > 0, 'first move');
                     if (name === 'error on line') {
                         await until(
@@ -211,7 +237,7 @@ try {
                             async () => (await job()).includes('interrupted'),
                             'interruption',
                         );
-                        assert(await page.locator('#start').isDisabled());
+                        assert(await page.locator('#run').isDisabled());
                         assert.equal(
                             await page.locator('#name').innerText(),
                             'stream.nc',
@@ -235,8 +261,19 @@ try {
                             );
                             assert(!sim.trace.realtime.includes(126));
                         }
-                    } else if (name === 'hold and resume') {
-                        await page.locator('#hold').click();
+                    } else if (name === 'power cut') {
+                        await until(async () => (await page.locator('#machine').innerText()) === 'No status', 'stale status');
+                        await until(async () => (await job()).includes('interrupted'), 'boot interruption');
+                        const n = moves().length;
+                        await delay(500);
+                        assert.equal(moves().length, n);
+                        assert(await page.locator('#run').isDisabled());
+                        assert(!sim.trace.realtime.includes(126));
+                    } else if (name === 'hold and resume' || name === 'pendant hold') {
+                        if (name === 'hold and resume') {
+                            assert.equal(await page.locator('#run').innerText(), 'Pause');
+                            await page.locator('#run').click();
+                        } else assert(!sim.trace.realtime.includes(33));
                         await until(
                             () => sim.trace.states.includes('Hold:0'),
                             'hold',
@@ -244,7 +281,16 @@ try {
                         const n = moves().length;
                         await delay(350);
                         assert.equal(moves().length, n);
-                        await page.locator('#resume').click();
+                        assert.match(
+                            await page.locator('#progress').innerText(),
+                            /^Line [1-9]\d* of \d+ · \d+%$/,
+                        );
+                        await until(
+                            async () =>
+                                (await page.locator('#run').innerText()) === 'Resume',
+                            'resume label',
+                        );
+                        await page.locator('#run').click();
                         await until(() => moves().length > n, 'resume');
                     } else if (name === 'renderer reload') {
                         await page.reload();
@@ -271,7 +317,7 @@ try {
                         );
                         await delay(1500);
                         assert.match(await job(), /interrupted/);
-                        assert(await page.locator('#start').isDisabled());
+                        assert(await page.locator('#run').isDisabled());
                     } else if (name === 'manual commands') {
                         const peer = io(apiUrl, {
                             transports: ['websocket'],

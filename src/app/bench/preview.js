@@ -11,6 +11,7 @@ export function drawPreview(text, ready, fail) {
             new Float32Array(data.vertices),
             new Float32Array(data.colorArrayBuffer),
             data.info.fileModal === 'G20' ? 'in' : 'mm',
+            new Uint32Array(data.frames),
         );
     };
     worker.postMessage({
@@ -32,6 +33,9 @@ export function viewer(canvas) {
     };
     let vertices,
         colors,
+        frames,
+        gridUnit = 1,
+        doneLines = 0,
         center,
         floor,
         radius,
@@ -71,7 +75,7 @@ export function viewer(canvas) {
                 vertices[i + 2] - center[2],
             );
         }
-        const step = 10 ** Math.floor(Math.log10(radius));
+        const step = gridUnit * 10 ** Math.floor(Math.log10(radius / gridUnit));
         const extent = Math.ceil(radius / step) * step;
         ctx.lineWidth = 0.8;
         ctx.strokeStyle = '#344046';
@@ -83,13 +87,22 @@ export function viewer(canvas) {
             ctx.lineTo(...project(k, extent, floor));
         }
         ctx.stroke();
-        for (const rapid of [true, false]) {
-            ctx.strokeStyle = rapid ? '#86aeba' : '#ffba85';
-            ctx.lineWidth = rapid ? 1.3 : 2;
+        // frames[n] is the first vertex of source line n; earlier vertices are complete.
+        const done = doneLines
+            ? 3 * (frames?.[doneLines] ?? vertices.length / 3)
+            : 0;
+        for (const [rapid, cut, color, width] of [
+            [true, false, '#86aeba', 1.3],
+            [false, true, '#9c7f6c', 1],
+            [false, false, '#ff9a45', 2.6],
+        ]) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = width;
             ctx.setLineDash(rapid ? [5, 4] : []);
             ctx.beginPath();
             for (let i = 0; i < vertices.length; i += 6) {
                 if (colors[(i / 3) * 4 + 3] < 0.9 !== rapid) continue;
+                if (!rapid && i < done !== cut) continue;
                 ctx.moveTo(...point(i));
                 ctx.lineTo(...point(i + 3));
             }
@@ -157,13 +170,23 @@ export function viewer(canvas) {
     fit('Iso');
     return {
         fit,
-        clear() {
-            vertices = null;
+        grid(mmPerUnit) {
+            gridUnit = mmPerUnit;
             paint();
         },
-        load(v, c) {
+        progress(lines) {
+            doneLines = lines;
+            paint();
+        },
+        clear() {
+            vertices = null;
+            doneLines = 0;
+            paint();
+        },
+        load(v, c, f) {
             vertices = v;
             colors = c;
+            frames = f;
             const low = [Infinity, Infinity, Infinity],
                 high = low.map(() => -Infinity);
             for (let i = 0; i < v.length; i++) {

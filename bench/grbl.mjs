@@ -10,7 +10,7 @@ export function simulator({
     fault = '',
     at = 3,
     record = true,
-    sensor = { trip: -3.5 },
+    sensor = { trip: -103.5 },
 } = {}) {
     const trace = {
         bytes: [],
@@ -33,6 +33,7 @@ export function simulator({
             finish = 0;
         const position = { X: 0, Y: 0, Z: 0 };
         const offsets = Array.from({ length: 6 }, () => ({ X: 0, Y: 0, Z: 0 }));
+        trace.offsets = offsets;
         let workspace = 0,
             homed = false,
             pin = false;
@@ -40,8 +41,10 @@ export function simulator({
         let target = { ...position },
             units = 1,
             relative = false;
+        let powered = true, pendant = false;
         let output = Promise.resolve();
         const reply = (value) => {
+            if (!powered) return;
             output = output.then(async () => {
                 if (socket.destroyed) return;
                 if (split) {
@@ -76,17 +79,17 @@ export function simulator({
                     Object.values(offsets[workspace]).join(',') +
                     '|Ov:' +
                     overrides.join(',') +
-                    (pin ? '|Pn:P' : '') +
+                    ((pin || sensor.contact || pendant) ? '|Pn:' + (pin || sensor.contact ? 'P' : '') + (pendant ? 'H' : '') : '') +
                     '>',
             );
         };
         banner();
         const timer = setInterval(() => {
-            if (mode.startsWith('Hold') || !pending.length) return;
+            if (!powered || mode.startsWith('Hold') || !pending.length) return;
             const cmd = pending.shift();
             bytes -= cmd.length + 1;
             if (/\bG20\b/i.test(cmd)) units = 25.4;
-            if (/\bG21\b/i.test(cmd)) units = 1;
+            if (!cmd.startsWith('$J') && /\bG21\b/i.test(cmd)) units = 1;
             if (/\bG90\b/i.test(cmd)) relative = false;
             if (/\bG91\b/i.test(cmd) && !cmd.startsWith('$J')) relative = true;
             const selected = /\bG5([4-9])\b/.exec(cmd);
@@ -107,12 +110,17 @@ export function simulator({
                         position[axis] - Number(value) * units;
             }
             if (/G38\.2/.test(cmd)) {
-                // Synthetic contact plane two mm below home, exclusively for the bench.
-                const trip = sensor.trip;
+                // The slow pass can independently miss the synthetic contact plane.
+                const trip = /F200\b/.test(cmd) ? sensor.slowTrip ?? sensor.trip : sensor.trip;
                 const end =
                     Number(cmd.match(/Z([-+\d.]+)/)?.[1]) +
                     (relative ? position.Z : offsets[workspace].Z);
-                if (!homed || pin || position.Z <= trip || end > trip) {
+                const distanceFromSetter = Math.hypot(
+                    position.X - (sensor.x ?? -1.5),
+                    position.Y - (sensor.y ?? -1.5),
+                );
+                if (!homed || pin || position.Z <= trip || end > trip ||
+                    distanceFromSetter > (sensor.radius ?? 1)) {
                     mode = 'Alarm';
                     reply(pin ? 'ALARM:4' : 'ALARM:5');
                     status();
@@ -131,10 +139,30 @@ export function simulator({
                 );
                 status();
             }
-            if (/^G0?1?\s+[XYZ]|^\$J=/i.test(cmd)) {
+            if (/^(?:G53 )?G0?1?\s+[XYZ]|^\$J=/i.test(cmd)) {
                 count++;
                 if (count === at && fault) {
                     if (fault === 'drop') return socket.destroy();
+                    if (fault === 'power') {
+                        powered = false;
+                        setTimeout(() => {
+                            if (socket.destroyed) return;
+                            pending = []; bytes = 0; line = '';
+                            mode = 'Idle'; homed = false; pin = false;
+                            units = 1; relative = false; target = { ...position };
+                            powered = true;
+                            banner();
+                        }, 2600);
+                        return;
+                    }
+                    if (fault === 'pendant') {
+                        mode = 'Hold:0';
+                        pendant = true;
+                        reply('ok');
+                        status();
+                        pendant = false;
+                        return;
+                    }
                     mode = fault === 'alarm' ? 'Alarm' : 'Idle';
                     reply(fault === 'alarm' ? 'ALARM:1' : 'error:20');
                     return;
@@ -147,7 +175,7 @@ export function simulator({
                         Number(value) * (cmd.startsWith('$J') ? 1 : units) +
                         (relative || cmd.startsWith('$J')
                             ? 0
-                            : offsets[workspace][axis]);
+                            : cmd.startsWith('G53 ') ? 0 : offsets[workspace][axis]);
                 }
                 if (target.Z > sensor.trip) pin = false;
                 trace.lastMoveAck = Date.now();
@@ -178,6 +206,7 @@ export function simulator({
         }, delay);
         socket.on('data', (chunk) => {
             if (record) trace.bytes.push(...chunk);
+            if (!powered) return;
             for (const b of chunk) {
                 if ([63, 33, 126, 24, 133].includes(b) || b >= 128) {
                     if (record) trace.realtime.push(b);
@@ -212,8 +241,15 @@ export function simulator({
                         status();
                     }
                     if (b === 133) {
+                        pending = pending.filter((queued) => {
+                            if (!queued.startsWith('$J=')) return true;
+                            bytes -= queued.length + 1;
+                            reply('ok');
+                            return false;
+                        });
                         target = { ...position };
                         mode = 'Idle';
+                        status();
                     }
                     if (b === 24) {
                         pending = [];

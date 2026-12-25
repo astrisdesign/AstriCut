@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+
+export async function displayUnitsCase(page, sim) {
+    const click = (selector) => page.locator(selector).click();
+    const value = (id) => page.locator('#' + id).inputValue();
+    const text = (id) => page.locator('#' + id).innerText();
+    const toggle = () => click('#display-units');
+    const motion = () => sim.trace.lines.filter(line => /^(G|\$J)/.test(line));
+    page.once('dialog', d => d.accept());
+    await click('#home');
+    await page.waitForFunction(() => document.querySelector('#probe-note').textContent === 'Homed');
+    await page.locator('#offset').fill('12.7');
+    await page.locator('#offset').press('Enter');
+    await click('[title="Tool offset settings"]');
+    await click('#capture');
+    await page.locator('#setter-x').fill('-25.4');
+    await page.locator('#setter-y').fill('-1222');
+    await page.locator('#setter-z').fill('-15');
+    await click('#save-setter');
+    const initial = motion();
+    const stored = () => page.evaluate(() => localStorage.getItem('astricut.sim.setter'));
+    const initialSetter = await stored();
+    const shots = process.env.ASTRICUT_SCREENSHOTS;
+    async function capture(unit) {
+        if (!shots) return;
+        await mkdir(shots, { recursive: true });
+        for (const [width, height] of [[1440,900],[800,630]]) {
+            await page.setViewportSize({ width, height });
+            await page.screenshot({ path: shots + '/units-' + unit + '-' + width + '.png' });
+            await click('#close-settings');
+            await page.screenshot({ path: shots + '/panel-' + unit + '-' + width + '.png' });
+            await click('[title="Tool offset settings"]');
+        }
+    }
+    await capture('mm');
+    await toggle();
+    assert.equal(await value('setter-x'), '-1');
+    assert.equal(await value('offset'), '0.50000');
+    assert.match(await text('setter-position'), /X -1.00000.* in/);
+    assert.equal(await text('bounds'), '1.0000 × 0.5000 × 0.0000 in');
+    assert.match(await text('feed-rate'), /in\/min$/);
+    assert.equal(await page.locator('[data-jog="X−"]').getAttribute('title'), '157.4803 in/min');
+    assert.match(await text('position'), /X -0.05906.* in/);
+    assert.equal(await text('wx'), '-0.05906');
+    assert.equal(await page.locator('#step option:checked').innerText(), '0.0393701');
+    assert.match(await page.locator('#offset').getAttribute('title'), /in$/);
+    await capture('in');
+    await page.locator('#setter-x').fill('-2.125');
+    for (let i = 0; i < 4; i++) {
+        await toggle();
+        assert.equal(await value('setter-x'), '-53.975');
+        await toggle();
+        assert.equal(await value('setter-x'), '-2.125');
+    }
+    assert.equal(await stored(), initialSetter);
+    await click('#save-setter');
+    assert(Math.abs(JSON.parse(await stored()).x + 53.975) < 1e-10);
+    await click('#close-settings');
+    await page.locator('#offset').fill('0.125');
+    await page.locator('#offset').press('Enter');
+    await toggle();
+    assert.equal(await value('offset'), '3.175');
+    assert.deepEqual(motion(), initial);
+    await toggle();
+    await page.locator('#file').setInputFiles('fixtures/metric.nc');
+    await page.waitForFunction(() => document.querySelector('#name').textContent.includes('metric.nc') &&
+        document.querySelector('#bounds').textContent.includes('1.0000 × 0.5000'));
+    await click('[data-jog="X−"]');
+    await page.waitForFunction(() => document.querySelector('#log').textContent.includes('$J='));
+    assert(sim.trace.lines.some(line => /^\$J=G91 G21 X-1(?:\.0+)? /.test(line)));
+    await page.waitForFunction(() => document.querySelector('#wx').textContent === '-0.09843');
+    await toggle();
+    assert.equal(await text('wx'), '-2.500');
+    await click('[data-jog="X−"]');
+    await page.waitForFunction(() => document.querySelector('#wx').textContent === '-3.500');
+    // Execute each original file with the opposite display unit selected.
+    for (const [fixture, modal] of [['inch', 'G20'], ['metric', 'G21']]) {
+        await page.locator('#file').setInputFiles('fixtures/' + fixture + '.nc');
+        await page.waitForFunction(name => document.querySelector('#name').textContent === name,
+            fixture + '.nc');
+        const before = sim.trace.acked.length;
+        await click('#run');
+        await page.waitForFunction(() => document.querySelector('#job').textContent === 'Finished');
+        await page.waitForFunction(mode => document.querySelector('#units').textContent.includes(mode), modal);
+        const cut = sim.trace.acked.slice(before).filter(line => line.startsWith('G1 X'));
+        const expected = fixture === 'inch' ? 'G1 X1 Y0 F4' : 'G1 X25.4 Y0 F100';
+        assert.equal(cut[0], expected);
+        await toggle();
+    }
+}
