@@ -185,6 +185,12 @@
       <section id="setting-values"></section>
       <section id="setter-settings" hidden>
         <h3>BitSetter</h3><output id="setter-position"></output>
+        <div class="setter-coordinates" aria-label="BitSetter machine coordinates (mm)">
+          <label>X (mm)<input id="setter-x" type="number" min="-1250" max="-1.5" step="any"></label>
+          <label>Y (mm)<input id="setter-y" type="number" min="-1250" max="-1.5" step="any"></label>
+          <label>Search Z (mm)<input id="setter-z" type="number" min="-155" max="-1.5" step="any"></label>
+        </div>
+        <button id="save-setter">Save coordinates</button>
         <button id="capture">Record machine position</button>
             <label
               >Stroke (mm)

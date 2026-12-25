@@ -200,8 +200,13 @@ export async function setupCase(page, sim, sensor) {
     assert.equal(zero(), start);
     // Longer, shorter, then a successive change: one work Z write each, the
     // stored offset recomputed against the corrected zero.
-    for (const trip of [-3.0, -3.8, -3.2]) {
-        await retract();
+    await retract();
+    await click('[title="Tool offset settings"]');
+    await page.locator('#setter-z').fill('-32');
+    await click('#save-setter');
+    await click('#close-settings');
+    for (const trip of [-32.25, -3.0, -3.8, -3.2]) {
+        if (trip !== -32.25) await retract();
         sensor.trip = trip;
         count = writes().length;
         await measure('update');
@@ -216,8 +221,12 @@ export async function setupCase(page, sim, sensor) {
         assert.equal(await offset(), '2.000');
         assert.equal(await border(), 'fresh');
     }
-    // Zeroing Z makes the offset stale; measuring again makes it fresh.
     await retract();
+    await click('[title="Tool offset settings"]');
+    await page.locator('#setter-z').fill('-1.5');
+    await click('#save-setter');
+    await click('#close-settings');
+    // Zeroing Z makes the offset stale; measuring again makes it fresh.
     await click('[data-zero="Z"]');
     await waitText('wz', '0.000');
     await settle(() => Math.abs(zero() + 2.24) < 0.001, 'Z zeroed');

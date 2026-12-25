@@ -50,6 +50,11 @@ const pages = [
 ];
 function showPage(name) {
     $('page').value = name;
+    if (name === 'Tool offset') {
+        for (const axis of ['x', 'y', 'z'])
+            $('setter-' + axis).value = setter?.[axis] ?? '';
+        render();
+    }
     $('setter-settings').hidden = name !== 'Tool offset';
     const controls = {
         Window: ['Simulator', 'Shapeoko 5 Pro'],
@@ -141,13 +146,24 @@ function capturePosition() {
     );
     if (validSetter(pos)) return pos;
 }
-$('capture').onclick = () => {
-    const pos = capturePosition();
-    if (!pos) return;
+function enteredSetter() {
+    return Object.fromEntries(
+        ['x', 'y', 'z'].map((axis) => [
+            axis,
+            $('setter-' + axis).valueAsNumber,
+        ]),
+    );
+}
+function saveSetter(pos) {
+    if (!capturePosition() || !validSetter(pos)) return;
     localStorage.setItem('astricut.sim.setter', JSON.stringify(pos));
     setter = pos;
+    for (const axis of ['x', 'y', 'z']) $('setter-' + axis).value = pos[axis];
     render();
-};
+}
+$('capture').onclick = () => saveSetter(capturePosition());
+$('save-setter').onclick = () => saveSetter(enteredSetter());
+for (const axis of ['x', 'y', 'z']) $('setter-' + axis).oninput = render;
 let file,
     requiresToolChange = false;
 function setFile(selected) {
@@ -220,6 +236,8 @@ function render() {
         el.title = blocked || el.textContent;
     }
     $('capture').disabled = !capturePosition();
+    $('save-setter').disabled =
+        $('capture').disabled || !validSetter(enteredSetter());
     $('setter-position').textContent = validSetter(setter)
         ? ['x', 'y', 'z']
               .map((a) => a.toUpperCase() + ' ' + setter[a].toFixed(3))
