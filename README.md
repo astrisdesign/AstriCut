@@ -10,7 +10,7 @@ After setup, run from the checkout in WSL:
 ./astricut
 ```
 
-Click **Connect**, select **Load file**, open `fixtures/metric.nc` or `fixtures/inch.nc`, then select **Start job**. Both files describe a 25.40 × 12.70 mm rectangle. The console shows controller traffic. Select an error’s line number to inspect the rejected command. Close the window to stop the services.
+Click **Connect**, select **Load file**, open `fixtures/metric.nc` or `fixtures/inch.nc`, then select **Start**. During a job the same button reads **Pause**, then **Resume** once the hold completes. **Stop** stays separate. Both files describe a 25.40 × 12.70 mm rectangle. The console shows controller traffic. Select an error’s line number to inspect the rejected command. Close the window to stop the services.
 
 Edit `src/app/bench/operator.css` for the skin, `src/app/index.html` for layout and `src/app/bench/operator.js` for interactions. Vite refreshes the running view. Close the app and relaunch after server or visualization-worker changes.
 
@@ -67,10 +67,10 @@ This build qualifies the simulated Grbl workflow. Real COM/USB, machine motion a
 
 ## Shapeoko setup on the simulator
 
-Home from **Coordinates**. The two coordinate rows show machine position and the selected work system (G54 through G59). Zero X, Y, Z, XY or XYZ at the current position. Zeroing sends an offset write without moving the tool or visiting the BitSetter. Jog in three axes using the selected metric step. Stop/reset interrupts the controller. After a controller or probe alarm, inspect the setup and home again. After a latched streaming fault, disconnect and reconnect before homing.
+The bar under the toolpath holds **Start**/**Pause**, **Stop**, the work system (G54 through G59), the X, Y and Z work position with a ∅ (zero) button under each, **∅ All** and **Home**. The status strip shows machine position. ∅ zeroes that axis at the current position. Zeroing sends an offset write without moving the tool or visiting the BitSetter. Jog in three axes using the selected metric step. Stop/reset interrupts the controller. After a controller or probe alarm, inspect the setup and home again. After a latched streaming fault, disconnect and reconnect before homing.
 
 For a fixed sensor, home, switch the VFD off, confirm the probe circuit, and jog into position over the sensor. In G21/G90 with the spindle stopped, use **Measure reference** within the selected stroke. Retract, change tools with the VFD off, return to the same XY within 0.1 mm, and **Measure new tool**. **Apply work Z** shifts the offset by the difference between reported contact heights. Retract before moving sideways. For a plate, enter its thickness and use **Touch plate**, then **Apply work Z**. The calculation accounts for the difference between the trip and stopped positions. A reset, disconnect, or probe failure discards the measurement. Use separate single-tool files. Embedded M6 jobs require splitting before Start.
 
 The bench's synthetic contact plane is Z −3.5 mm, two millimetres below its home. For the first simulated probe, stay at home XY and use a 3 mm stroke. The plane, overshoot and tool-length changes in the tests are simulated. The shop's observed BitSetter location and release distance have not been qualified in AstriCut. USB, automatic sensor travel, automatic in-file tool changes, and hardware recovery remain outside this simulator build.
 
-Open `fixtures/terraces.nc` for a nonplanar preview. Drag to orbit, Shift-drag to pan, scroll to zoom, and Fit to recenter. Solid lines are cuts and dashed lines are rapid moves. [Desktop workstation](docs/screenshots/workstation-1440.png) · [Compact workstation](docs/screenshots/workstation-800.png).
+Open `fixtures/terraces.nc` for a nonplanar preview. Drag to orbit, Shift-drag to pan, scroll to zoom, and Fit to recenter. Thick orange lines are remaining cuts, thin lines are completed cuts, and dashed lines are rapid moves. The file row shows the current line and percent complete. [Desktop workstation](docs/screenshots/workstation-1440.png) · [Compact workstation](docs/screenshots/workstation-800.png).

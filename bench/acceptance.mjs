@@ -185,7 +185,7 @@ try {
                         mimeType: 'text/plain',
                         buffer: Buffer.from((name === 'error on line' ? '\n' : '') + lines.join('\n')),
                     });
-                    await page.locator('#start').click();
+                    await page.locator('#run').click();
                     await until(() => moves().length > 0, 'first move');
                     if (name === 'error on line') {
                         await until(
@@ -211,7 +211,7 @@ try {
                             async () => (await job()).includes('interrupted'),
                             'interruption',
                         );
-                        assert(await page.locator('#start').isDisabled());
+                        assert(await page.locator('#run').isDisabled());
                         assert.equal(
                             await page.locator('#name').innerText(),
                             'stream.nc',
@@ -236,7 +236,8 @@ try {
                             assert(!sim.trace.realtime.includes(126));
                         }
                     } else if (name === 'hold and resume') {
-                        await page.locator('#hold').click();
+                        assert.equal(await page.locator('#run').innerText(), 'Pause');
+                        await page.locator('#run').click();
                         await until(
                             () => sim.trace.states.includes('Hold:0'),
                             'hold',
@@ -244,7 +245,16 @@ try {
                         const n = moves().length;
                         await delay(350);
                         assert.equal(moves().length, n);
-                        await page.locator('#resume').click();
+                        assert.match(
+                            await page.locator('#progress').innerText(),
+                            /^Line [1-9]\d* of \d+ · \d+%$/,
+                        );
+                        await until(
+                            async () =>
+                                (await page.locator('#run').innerText()) === 'Resume',
+                            'resume label',
+                        );
+                        await page.locator('#run').click();
                         await until(() => moves().length > n, 'resume');
                     } else if (name === 'renderer reload') {
                         await page.reload();
@@ -271,7 +281,7 @@ try {
                         );
                         await delay(1500);
                         assert.match(await job(), /interrupted/);
-                        assert(await page.locator('#start').isDisabled());
+                        assert(await page.locator('#run').isDisabled());
                     } else if (name === 'manual commands') {
                         const peer = io(apiUrl, {
                             transports: ['websocket'],

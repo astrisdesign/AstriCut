@@ -15,14 +15,11 @@
     <section class="strip">
       <strong id="machine">Disconnected</strong><span id="units">mm</span
       ><span class="sim">SIMULATED</span
-      ><button id="hold" disabled>Hold · controlled deceleration</button
-      ><button id="resume" disabled>Resume</button
-      ><button id="stop" disabled>Stop / reset</button>
+      ><code id="position" title="Machine position">Machine　X — Y — Z —</code>
     </section>
     <main>
       <article>
-        <h2>
-          Toolpath preview
+        <div class="files">
           <label class="button"
             >Load file<input
               type="file"
@@ -30,10 +27,10 @@
               disabled
               accept=".nc,.gcode,.tap,.cnc,.gc,.txt"
             ></label
-          >
-        </h2>
+          ><span id="name">No file loaded</span><span id="progress"></span>
+        </div>
         <div class="camera">
-          <strong>XYZ view</strong><button data-view="Iso">Iso</button
+          <strong>Toolpath</strong><button data-view="Iso">Iso</button
           ><button data-view="Top">Top</button
           ><button data-view="Front">Front</button
           ><button data-view="Right">Right</button
@@ -44,17 +41,43 @@
           ><canvas
             id="preview"
             aria-label="XYZ toolpath. Drag to orbit, shift-drag to pan, scroll to zoom."
+            title="Drag to orbit · Shift-drag to pan · Scroll to zoom"
           ></canvas>
           <p id="empty">Load a file to preview it</p>
+          <div class="legend">
+            <span id="legend-done" hidden><i class="done"></i>Cut</span
+            ><span><i class="todo"></i><b id="legend-todo">Cut</b></span
+            ><span><i class="rapid"></i>Rapid</span>
+          </div>
         </div>
-        <div class="legend">
-          <b>━ Cut</b>　┄ Rapid　 ·　 Drag to orbit · Shift-drag to pan · Scroll
-          to zoom
-        </div>
-        <footer>
-          <span id="name">No file loaded</span
-          ><button id="start" disabled>Start job</button>
-        </footer>
+        <section class="bar" aria-label="Machine controls">
+          <button id="run" class="big" disabled>Start</button
+          ><button id="stop" class="big" disabled>Stop</button
+          ><select id="wcs" aria-label="Work coordinate system">
+            <option>G54</option>
+            <option>G55</option>
+            <option>G56</option>
+            <option>G57</option>
+            <option>G58</option>
+            <option>G59</option></select
+          ><div class="axes">
+            <div class="axis">
+              <output id="wx" data-axis="X" aria-label="Work X">—</output
+              ><button data-zero="X" aria-label="Zero X" title="Zero X">∅</button>
+            </div
+            ><div class="axis">
+              <output id="wy" data-axis="Y" aria-label="Work Y">—</output
+              ><button data-zero="Y" aria-label="Zero Y" title="Zero Y">∅</button>
+            </div
+            ><div class="axis">
+              <output id="wz" data-axis="Z" aria-label="Work Z">—</output
+              ><button data-zero="Z" aria-label="Zero Z" title="Zero Z">∅</button>
+            </div
+            ><button id="zero" class="tall" data-zero="XYZ" aria-label="Zero all axes" title="Zero all axes">
+              ∅ All</button>
+          </div
+          ><button id="home" class="tall" disabled>Home</button>
+        </section>
         <output id="job">Connect to the simulator to start a job.</output>
       </article>
       <aside>
@@ -70,32 +93,6 @@
           <div id="connection-panel" class="pad">
             <div>Grbl 1.1 · TCP</div>
             <code>127.0.0.1:9236</code><button id="connect">Connect</button>
-          </div>
-        </section>
-        <section>
-          <h2>Coordinates <button id="home" disabled>Home machine</button></h2>
-          <div class="pad">
-            <code id="position">Machine　X — Y — Z —</code
-            ><code id="workpos">Work　X — Y — Z —</code>
-          </div>
-          <div class="row">
-            <strong>Zero work</strong><button data-zero="X">X</button
-            ><button data-zero="Y">Y</button><button data-zero="Z">Z</button
-            ><button id="zero" data-zero="XY">XY</button
-            ><button data-zero="XYZ">XYZ</button>
-          </div>
-          <div class="row">
-            <label
-              >Workspace
-              <select id="wcs">
-                <option>G54</option>
-                <option>G55</option>
-                <option>G56</option>
-                <option>G57</option>
-                <option>G58</option>
-                <option>G59</option>
-              </select></label
-            >
           </div>
         </section>
         <section>

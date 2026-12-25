@@ -48,7 +48,7 @@ try {
                 () => document.documentElement.scrollWidth <= window.innerWidth,
             ),
         );
-        for (const id of ['machine', 'units', 'hold', 'send']) {
+        for (const id of ['machine', 'units', 'run', 'stop', 'send']) {
             const rect = await page.locator('#' + id).boundingBox();
             assert(
                 rect.y >= 0 &&
@@ -83,7 +83,7 @@ try {
     }
     await page.locator('#connect').click();
     await page.waitForFunction(() => document.getElementById('machine').textContent === 'Idle');
-    await page.locator('#start').click();
+    await page.locator('#run').click();
     await page.waitForFunction(() => document.getElementById('job').textContent === 'Finished', null, {timeout:15000});
     console.log('Native window completed metric.nc over loopback Grbl TCP.');
     await page.locator('#connect').click();

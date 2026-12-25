@@ -71,7 +71,10 @@ export async function setupCase(page, sim, sensor) {
     assert(sim.trace.lines.includes('$H'));
     for (const workspace of ['G55', 'G54']) {
         await page.locator('#wcs').selectOption(workspace);
-        await waitText('workpos', workspace);
+        await page.waitForFunction(
+            (w) => document.getElementById('wcs').value === w,
+            workspace,
+        );
     }
     await click('summary:text("Job overrides")');
     for (const [name, percent, byte] of [
@@ -89,7 +92,7 @@ export async function setupCase(page, sim, sensor) {
             .selectOption('100');
     }
     await click('summary:text("Job overrides")');
-    for (const axes of ['X', 'Y', 'Z', 'XY', 'XYZ']) {
+    for (const axes of ['X', 'Y', 'Z', 'XYZ']) {
         await click('[data-zero="' + axes + '"]');
         await page.waitForTimeout(100);
         assert(
@@ -98,7 +101,7 @@ export async function setupCase(page, sim, sensor) {
             ),
         );
     }
-    await waitText('workpos', 'Z 0.000');
+    await waitText('wz', '0.000');
     await measure('reference');
     await waitText('probe-note', 'Reference trip -3.500');
     await page.locator('#armed').check();
@@ -109,14 +112,14 @@ export async function setupCase(page, sim, sensor) {
     await measure('change');
     await waitText('probe-note', 'Contact at -3.000');
     await click('#apply');
-    await waitText('workpos', '-2.040');
+    await waitText('wz', '-2.040');
     await click('[data-jog="Z+"]');
     await waitText('position', '-2.040');
     await page.locator('#plate').fill('1.5');
     await measure('plate');
     await waitText('probe-note', 'Contact at -3.000');
     await click('#apply');
-    await waitText('workpos', '1.460');
+    await waitText('wz', '1.460');
     await click('[data-jog="Z+"]');
     await waitText('position', '-2.040');
     await page.locator('#stroke').fill('0.2');
@@ -126,7 +129,7 @@ export async function setupCase(page, sim, sensor) {
     await click('#home');
     await waitText('probe-note', 'Homed.');
     await click('#stop');
-    assert(await page.locator('#start').isDisabled());
+    assert(await page.locator('#run').isDisabled());
     await click('#home');
     await waitText('probe-note', 'Homed.');
     await page.locator('#file').setInputFiles({
@@ -135,7 +138,7 @@ export async function setupCase(page, sim, sensor) {
         buffer: Buffer.from('G21 G90\nT2 M06\nG1 X2 F100'),
     });
     await waitText('job', 'Embedded M6');
-    assert(await page.locator('#start').isDisabled());
+    assert(await page.locator('#run').isDisabled());
     await page.locator('#file').setInputFiles('fixtures/terraces.nc');
     await waitText('bounds', '18.00 mm');
     if (process.env.ASTRICUT_SCREENSHOTS) {
@@ -168,7 +171,7 @@ export async function setupCase(page, sim, sensor) {
     });
     await waitText('name', 'stop.nc');
     await page.evaluate(() => {
-        document.getElementById('start').click();
+        document.getElementById('run').click();
         document.getElementById('stop').click();
     });
     await page.waitForTimeout(350);
@@ -178,8 +181,10 @@ export async function setupCase(page, sim, sensor) {
     );
     await click('#home');
     await waitText('probe-note', 'Homed.');
-    await click('#start');
-    await page.waitForFunction(() => !document.getElementById('hold').disabled);
+    await click('#run');
+    await page.waitForFunction(
+        () => document.getElementById('run').textContent === 'Pause',
+    );
     const priorResets = sim.trace.realtime.filter((b) => b === 24).length;
     await click('#stop');
     await page.waitForTimeout(350);
@@ -193,5 +198,5 @@ export async function setupCase(page, sim, sensor) {
         sent,
     );
     assert(sent < 130);
-    assert(await page.locator('#start').isDisabled());
+    assert(await page.locator('#run').isDisabled());
 }

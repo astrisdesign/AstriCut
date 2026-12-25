@@ -44,16 +44,39 @@ function render() {
         : 'Disconnected';
     $('connect').textContent = connected ? 'Disconnect' : 'Connect';
     $('connect').disabled = !socket.connected || (running() && connected);
-    $('start').disabled =
+    const startBlocked =
         loading ||
         !file ||
         requiresToolChange ||
         !connected ||
         machine !== 'Idle' ||
         running() ||
-        !!fault;
-    $('hold').disabled = !connected || workflow !== 'running';
-    $('resume').disabled = !connected || workflow !== 'paused' || !!fault;
+        !!fault ||
+        !!probe ||
+        homing ||
+        !!pending;
+    const run = $('run');
+    run.textContent =
+        workflow === 'running'
+            ? 'Pause'
+            : workflow === 'paused'
+              ? 'Resume'
+              : 'Start';
+    run.className = 'big ' + workflow;
+    run.title =
+        workflow === 'running'
+            ? 'Pause · controlled deceleration, not a stop'
+            : run.textContent;
+    run.disabled =
+        workflow === 'running'
+            ? !connected
+            : workflow === 'paused'
+              ? // Grbl ignores cycle start until the hold completes (Hold:0).
+                !connected ||
+                !!fault ||
+                machine !== 'Hold' ||
+                status.subState !== 0
+              : startBlocked;
     $('stop').disabled = !connected;
     $('home').disabled =
         awaitingReset ||
@@ -70,7 +93,6 @@ function render() {
     for (const el of document.querySelectorAll('[data-probe]'))
         el.disabled = !probeReady(el.dataset.probe);
     $('apply').disabled = pending?.kind === 'reference' || !canApply();
-    $('start').disabled ||= !!probe || homing || !!pending;
     for (const el of document.querySelectorAll('[data-override]'))
         el.disabled =
             !connected || !!fault || !Array.isArray(status.ov) || !!probe;
@@ -98,11 +120,12 @@ function draw() {
     if (!file) return;
     $('name').textContent = file.name;
     camera.clear();
+    showProgress();
     drawPreview(
         file.text,
-        (vertices, colors, units) => {
+        (vertices, colors, units, frames) => {
             $('units').textContent = units;
-            const span = camera.load(vertices, colors);
+            const span = camera.load(vertices, colors, frames);
             $('bounds').textContent =
                 span.map((n) => n.toFixed(2)).join(' × ') + ' mm';
             $('empty').hidden = true;
@@ -170,12 +193,8 @@ socket.on('controller:state', (_, state) => {
     if (machine === 'Alarm')
         invalidateSetup('Alarm. Inspect the simulator and home again.');
     if (status.wpos)
-        $('workpos').textContent =
-            (modal.wcs || 'Work') +
-            '　' +
-            ['x', 'y', 'z']
-                .map((a) => a.toUpperCase() + ' ' + status.wpos[a])
-                .join('  ');
+        for (const a of ['x', 'y', 'z'])
+            $('w' + a).textContent = Number(status.wpos[a]).toFixed(3);
     const pos = state?.status?.mpos;
     if (pos)
         $('position').textContent =
@@ -348,9 +367,32 @@ $('file').onchange = async (e) => {
         render();
     }
 };
-$('start').onclick = () => {
-    if ($('start').disabled) return;
+// Line progress reported by the sender. Completed cuts draw thin on the toolpath.
+function showProgress(sender) {
+    const total = Number(sender?.total) || 0,
+        done = Math.min(total, Number(sender?.received) || 0);
+    $('progress').textContent = total
+        ? 'Line ' +
+          done.toLocaleString() +
+          ' of ' +
+          total.toLocaleString() +
+          ' · ' +
+          Math.floor((100 * done) / total) +
+          '%'
+        : '';
+    camera.progress(total ? done : 0);
+    $('legend-done').hidden = !done;
+    $('legend-todo').textContent = done ? 'Remaining' : 'Cut';
+}
+socket.on('sender:status', (sender) => {
+    if (file && sender?.name === file.name) showProgress(sender);
+});
+$('run').onclick = () => {
+    if ($('run').disabled) return;
+    if (workflow === 'running') return cmd('gcode:pause');
+    if (workflow === 'paused') return cmd('gcode:resume');
     sessionStorage.removeItem('astricut.finished');
+    showProgress();
     pending = null;
     const request = Symbol();
     loadingJob = request;
@@ -367,8 +409,6 @@ $('start').onclick = () => {
         if (available()) cmd('gcode:start');
     });
 };
-$('hold').onclick = () => cmd('gcode:pause');
-$('resume').onclick = () => cmd('gcode:resume');
 $('mdi').onsubmit = (e) => {
     e.preventDefault();
     if (!$('send').disabled && $('command').value.trim()) {
