@@ -1,45 +1,85 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>AstriCut</title>
-    <link rel="stylesheet" href="./bench/operator.css" />
+    <link rel="stylesheet" href="./bench/operator.css">
   </head>
   <body>
     <header>
-      <b class="mark" aria-hidden="true">A</b>
+      <img class="brand" src="./bench/astricut.svg" alt="">
       <h1>AstriCut</h1>
-      <i>1.6.6</i>
+      <button id="display-units" aria-label="Switch display units">mm / in</button><i>1.6.6</i>
     </header>
     <section class="strip">
-      <strong id="machine">Disconnected</strong><span id="units">mm</span
-      ><span class="sim">SIMULATED</span
-      ><button id="hold" disabled>Hold · controlled deceleration</button
-      ><button id="resume" disabled>Resume</button>
+      <strong id="machine">Disconnected</strong><span id="units">Controller —</span
+      ><span id="feed-rate"></span><span class="sim">SIMULATED</span
+      ><code id="position" title="Machine position">Machine　X — Y — Z —</code>
     </section>
     <main>
       <article>
-        <h2>
-          Toolpath preview
+        <div class="files">
           <label class="button"
             >Load file<input
               type="file"
               id="file"
               disabled
               accept=".nc,.gcode,.tap,.cnc,.gc,.txt"
-          /></label>
-        </h2>
+            ></label
+          ><span id="name">No file loaded</span><span id="progress"></span>
+        </div>
+        <output id="program-warnings" role="status" hidden></output>
+        <div class="camera">
+          <strong>Toolpath</strong><button data-view="Iso">Iso</button
+          ><button data-view="Top">Top</button
+          ><button data-view="Front">Front</button
+          ><button data-view="Right">Right</button
+          ><button data-view="Fit">Fit</button>
+        </div>
         <div id="canvas">
           <small id="bounds"></small
-          ><svg id="preview" aria-label="XY linear toolpath preview"></svg>
+          ><canvas
+            id="preview"
+            aria-label="XYZ toolpath. Drag to orbit, shift-drag to pan, scroll to zoom."
+            title="Drag to orbit · Shift-drag to pan · Scroll to zoom"
+          ></canvas>
           <p id="empty">Load a file to preview it</p>
+          <div class="legend">
+            <span id="legend-done" hidden><i class="done"></i>Cut</span
+            ><span><i class="todo"></i><b id="legend-todo">Cut</b></span
+            ><span><i class="rapid"></i>Rapid</span>
+          </div>
         </div>
-        <footer>
-          <span id="name">No file loaded</span
-          ><button id="start" disabled>Start job</button>
-        </footer>
-        <output id="job">Connect to the simulator to start a job.</output>
+        <section class="bar" aria-label="Machine controls">
+          <button id="run" class="big" disabled>Start</button
+          ><button id="stop" class="big" disabled>Stop</button
+          ><select id="wcs" aria-label="Work coordinate system">
+            <option>G54</option>
+            <option>G55</option>
+            <option>G56</option>
+            <option>G57</option>
+            <option>G58</option>
+            <option>G59</option></select
+          ><button id="zero" class="tall" data-zero="XYZ" aria-label="Zero all axes" title="Zero all axes">
+            ∅ All</button
+          ><button id="home" class="tall" disabled>Home</button
+          ><output id="job">Connect to the simulator to start a job.</output
+          ><div class="axes">
+            <div class="axis">
+              <output id="wx" data-axis="X" aria-label="Work X">—</output
+              ><button data-zero="X" aria-label="Zero X" title="Zero X">∅</button>
+            </div
+            ><div class="axis">
+              <output id="wy" data-axis="Y" aria-label="Work Y">—</output
+              ><button data-zero="Y" aria-label="Zero Y" title="Zero Y">∅</button>
+            </div
+            ><div class="axis">
+              <output id="wz" data-axis="Z" aria-label="Work Z">—</output
+              ><button data-zero="Z" aria-label="Zero Z" title="Zero Z">∅</button>
+            </div>
+          </div>
+        </section>
       </article>
       <aside>
         <section>
@@ -48,7 +88,7 @@
             ><button id="keys-tab" aria-pressed="false">Key bindings</button>
           </nav>
           <div id="key-help" class="pad" hidden>
-            Hold an arrow key to jog X or Y. Release the key or leave the window
+            Hold an arrow key to jog X or Y, or Page Up and Page Down to jog Z. Release the key or leave the window
             to cancel.
           </div>
           <div id="connection-panel" class="pad">
@@ -57,11 +97,72 @@
           </div>
         </section>
         <section>
-          <h2>Machine position</h2>
-          <div class="pad">
-            <code id="position">X — Y — Z —</code
-            ><button id="zero" disabled>Zero work X/Y</button>
+          <h2>
+            Jog
+            <label
+              ><select id="step" aria-label="Jog increment">
+                <option value="0.1">0.1</option>
+                <option value="1" selected>1</option>
+                <option value="10">10</option>
+              </select>
+              <span data-unit>mm</span></label
+            >
+          </h2>
+          <div class="row">
+            <button data-jog="X−">X−</button><button data-jog="X+">X+</button
+            ><button data-jog="Y−">Y−</button><button data-jog="Y+">Y+</button
+            ><button data-jog="Z−">Z−</button><button data-jog="Z+">Z+</button>
           </div>
+        </section>
+        <section id="tool">
+          <h2>Tool offset</h2>
+          <div class="pad">
+            <label class="axis offset" id="offset-field"
+              ><span>Z</span
+              ><input
+                id="offset" title="Offset must be a number within ±300 mm"
+                inputmode="decimal"
+                autocomplete="off"
+                aria-label="Tool offset (mm)"
+                placeholder="—"
+              ></label
+            ><small id="tool-state"></small>
+            <div class="row">
+              <button data-probe="measure">Measure Offset</button
+              ><button data-probe="update">Update Tool</button>
+            </div>
+            <small id="probe-note"></small>
+          </div>
+        </section>
+        <section>
+          <details>
+            <summary>Job overrides</summary>
+            <div class="row">
+              <label
+                >Feed
+                <select data-override="feedOverride">
+                  <option value="50">50%</option>
+                  <option value="75">75%</option>
+                  <option selected value="100">100%</option>
+                  <option value="110">110%</option>
+                </select></label
+              ><label
+                >Rapid
+                <select data-override="rapidOverride">
+                  <option value="25">25%</option>
+                  <option value="50">50%</option>
+                  <option selected value="100">100%</option>
+                </select></label
+              ><label
+                >Spindle
+                <select data-override="spindleOverride">
+                  <option value="75">75%</option>
+                  <option selected value="100">100%</option>
+                  <option value="110">110%</option>
+                </select></label
+              >
+            </div>
+          </details>
         </section>
         <section class="console">
           <h2>Controller traffic <button id="clear">Clear</button></h2>
@@ -74,11 +175,26 @@
               aria-label="Manual command"
               placeholder="MDI command"
               disabled
-            /><button id="send" disabled>Send</button>
+            ><button id="send" disabled>Send</button>
           </form>
         </section>
       </aside>
     </main>
+    <dialog id="settings">
+      <div><strong>Settings</strong> <button id="close-settings" aria-label="Close settings">×</button></div>
+      <label>Page <select id="page"></select></label>
+      <section id="setting-values"></section>
+      <section id="setter-settings" hidden>
+        <h3>BitSetter</h3><output id="setter-position"></output>
+        <div class="setter-coordinates" aria-label="BitSetter machine coordinates (mm)">
+          <label>X (<span data-unit>mm</span>)<input id="setter-x" type="number" min="-1250" max="-1.5" step="any"></label>
+          <label>Y (<span data-unit>mm</span>)<input id="setter-y" type="number" min="-1250" max="-1.5" step="any"></label>
+          <label>Approach Z (<span data-unit>mm</span>)<input id="setter-z" type="number" min="-155" max="-1.5" step="any"></label>
+        </div>
+        <button id="save-setter">Save coordinates</button>
+        <button id="capture">Record machine position</button>
+      </section>
+    </dialog>
     <script type="module" src="./bench/operator.js"></script>
   </body>
 </html>

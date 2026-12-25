@@ -1,6 +1,6 @@
 # AstriCut
 
-Gcode sender for CNC machinery. This version runs a Grbl 1.1 simulator bench on Windows with WSL. The Windows Electron window uses gSender v1.6.6’s controller, TCP transport, character-counting sender and visualization worker. The operator view projects the toolpath onto XY. The server accepts only the loopback simulator at 127.0.0.1:9236.
+Gcode sender for CNC machinery. This version runs a Grbl 1.1 simulator bench on Windows with WSL. The Windows Electron window uses gSender v1.6.6’s controller, TCP transport, character-counting sender and visualization worker. The operator view displays XYZ toolpath segments with an interactive orthographic camera. The server accepts only the loopback simulator at 127.0.0.1:9236.
 
 ## Launch and edit
 
@@ -10,7 +10,7 @@ After setup, run from the checkout in WSL:
 ./astricut
 ```
 
-Click **Connect**, select **Load file**, open `fixtures/metric.nc` or `fixtures/inch.nc`, then select **Start job**. Both files describe a 25.40 × 12.70 mm rectangle. The console shows controller traffic. Select an error’s line number to inspect the rejected command. Close the window to stop the services.
+Click **Connect**, select **Load file**, open `fixtures/metric.nc` or `fixtures/inch.nc`, then select **Start**. During a job the same button reads **Pause**, then **Resume** once the hold completes. **Stop** stays separate. Both files describe a 25.40 × 12.70 mm rectangle. The console shows controller traffic. Select an error’s line number to inspect the rejected command. Close the window to stop the services.
 
 Edit `src/app/bench/operator.css` for the skin, `src/app/index.html` for layout and `src/app/bench/operator.js` for interactions. Vite refreshes the running view. Close the app and relaunch after server or visualization-worker changes.
 
@@ -43,13 +43,14 @@ The setup script checks the official Windows Electron archive against the SHA-25
 
 ## Verification
 
-Close AstriCut before running the socket suite. The harness starts its own API, renderer and simulator, uses a temporary server profile, and runs all twelve cases twice. A failure exits nonzero and prints the case, observed job state and last controller lines.
+Close AstriCut before running the socket suite. The harness starts its own API, renderer and simulator, uses a temporary server profile, and runs the simulator cases twice. A failure exits nonzero and prints the case, observed job state and last controller lines.
 
 ```bash
 export PATH="$HOME/.local/astricut-tools/node_modules/.bin:$PATH"
 bench/node_modules/.bin/playwright-core install chromium
 # To use an existing Chromium installation, set ASTRICUT_CHROME to its executable.
 node bench/acceptance.mjs
+node --test bench/program-checks.test.mjs
 yarn test --runInBand
 ```
 
@@ -61,6 +62,22 @@ The laptop passed all twelve simulator cases in two consecutive rounds. The upst
 
 ## Provenance and scope
 
-Modified from Sienci Labs’ gSender v1.6.6, commit `45eedd4b51e7f81df8c9fa4ba47adfaef20e275e`. Astris Design adapted the operator view, launcher and simulator bench in December 2026. The software is GPL-3.0-only. See LICENSE, COPYING and THIRD-PARTY-NOTICES for gSender and CNCjs attribution. The dark palette follows the observed AstriSense Pro view. The mark is plain lettering. Firmware binaries, vendor artwork, the tool mesh and private Astris assets are excluded.
+Modified from Sienci Labs’ gSender v1.6.6, commit `45eedd4b51e7f81df8c9fa4ba47adfaef20e275e`. Astris Design adapted the operator view, launcher and simulator bench in December 2026. The software is GPL-3.0-only. See LICENSE, COPYING and THIRD-PARTY-NOTICES for gSender and CNCjs attribution. The dark palette follows the observed AstriSense Pro view. The AstriCut mark adapts the folded triangle from Astris Design’s AstrisLogo.png (Astris Internal), with two cut marks. Firmware binaries, vendor artwork, the tool mesh and private Astris assets are excluded.
 
 This build qualifies the simulated Grbl workflow. Real COM/USB, machine motion and grblHAL remain unqualified. PLAN.md records the reviewed scope and the later bench milestones.
+
+## Shapeoko setup on the simulator
+
+The bar under the toolpath holds **Start**/**Pause**, **Stop**, the work system (G54 through G59), **∅ All**, **Home** and the job status, with the X, Y and Z work position below, each with its ∅ (zero) button at the right of the value. The top-bar Units button switches work and machine positions, feed, jog increments, offsets, preview grid and bounds, and open settings between millimetres and inches. The controller label shows its independent G20/G21 mode. MDI and file commands retain their original units. ∅ zeroes that axis at the current position. Zeroing sends an offset write without moving the tool or visiting the BitSetter. Jog buttons use the selected step. Hold an arrow key to jog X or Y and release it to cancel. Page Up and Page Down jog Z. Stop/reset interrupts the controller. After a controller or probe alarm, inspect the setup and home again. After a latched streaming fault, disconnect and reconnect before homing.
+
+**Tool offset** is the active work Z zero minus the machine Z where the BitSetter trips. After homing, open Tool offset settings and record the machine position above the setter or enter the known machine XY and approach Z. The cycle retracts to machine Z −5 mm or keeps its current height when already above clearance. It then traverses to the saved XY and approaches Z −15 mm. A shallower saved Z raises the approach and, when needed, the clearance. The controller must report Idle at the expected coordinates before each descent. The fast probe seeks at 800 mm/min to a limit of machine Z −155 mm. Once contact is confirmed it backs off 6 mm, verifies release, and probes again at 200 mm/min. The slow pass travels up to 7.3 mm and uses the same machine Z limit. Only its confirmed trip sets the measured offset. Probing temporarily selects G21 and restores G20 after measurement or after writing the updated work zero when the preceding job used inches. For a tool change, switch off the physical VFD and verify the probe circuit. Use **Update Tool** after the change: it probes the new tool and sets work Z zero to the new trip plus the stored offset, so the new tip reaches the same plane at Z 0. The offset is then recomputed against the corrected zero, so successive changes keep the plane. The field takes a typed offset. A solid green border means measured after the most recent Z zero; a dashed orange border means it was typed, or Z was zeroed or changed since, and **Update Tool** asks before using it. A probe failure, reset or disconnect writes no work Z. Use separate single-tool files. Embedded M6 jobs require splitting before Start.
+
+The bench defaults to a 1 mm radius switch centered at machine X −1.5, Y −1.5, with a trip at Z −103.5 mm. For a first simulated measurement, home, capture the setter position, then use Measure Offset. The plane, overshoot and tool-length changes in the tests are simulated. The shop's observed BitSetter location and release distance have not been qualified in AstriCut. USB, automatic in-file tool changes, and hardware recovery remain outside this simulator build.
+
+Open `fixtures/terraces.nc` for a nonplanar preview. Drag to orbit, Shift-drag to pan, scroll to zoom, and Fit to recenter. Thick orange lines are remaining cuts, thin lines are completed cuts, and dashed lines are rapid moves. The file row shows the current line and percent complete. [Desktop workstation](docs/screenshots/workstation-1440.png) · [Compact workstation](docs/screenshots/workstation-800.png).
+
+### Shapeoko file checks and handover
+
+The file row lists the tool numbers found in executable T words. AstriCut warns if motion follows M3/M4 before five seconds of dwell, or if the final positioning block uses G28. For spindle jobs, Start checks for at least 15.24 mm (0.6 in) of work Z and the work system selected by the file at spindle start. Verify the physical VFD is switched on before starting a cut. The simulator cannot sense its switch.
+
+On ASTE-CN-0001, plugging in the USB cable or opening the serial port with DTR has spun the spindle. Switch off the VFD before either action. Before returning to Carbide Motion, inspect the controller offsets with `$#` and verify G54 is 0,0,0. Carbide Motion's BitSetter moves assume that offset.

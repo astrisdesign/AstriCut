@@ -690,9 +690,15 @@ class CNCEngine {
                     return;
                 }
 
-                const permitted = ['gcode:load', 'gcode:start', 'gcode:pause', 'gcode:resume', 'gcode', 'jog:cancel'];
-                const duringJob = ['gcode:pause', 'gcode:resume', 'jog:cancel'];
-                if (controller.jobFault || !permitted.includes(cmd) ||
+                const overrides = ['feedOverride', 'rapidOverride', 'spindleOverride'];
+                const permitted = ['reset', 'homing', ...overrides, 'gcode:load', 'gcode:start', 'gcode:pause', 'gcode:resume', 'gcode', 'jog:cancel'];
+                const duringJob = ['reset', ...overrides, 'gcode:pause', 'gcode:resume', 'jog:cancel'];
+                const active = controller.state?.status?.activeState;
+                const invalidOverride = overrides.includes(cmd) && (!Array.isArray(controller.state.status.ov) ||
+                    !(cmd === 'rapidOverride' ? [25,50,100] : [50,75,100,110]).includes(args[0]));
+                if ((controller.jobFault && cmd !== 'reset') || !permitted.includes(cmd) ||
+                    invalidOverride || (cmd === 'homing' && !['Idle','Alarm'].includes(active)) ||
+                    (cmd === 'gcode' && active !== 'Idle') ||
                     (!controller.workflow.isIdle() && !duringJob.includes(cmd))) {
                     socket.emit('command:refused', cmd);
                     return;

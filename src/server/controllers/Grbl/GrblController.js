@@ -387,7 +387,7 @@ class GrblController {
 
 				// Optimistically update units modal so toolchange/macros see the latest value before the next $G report
 				const unitsCommand = _.intersection(words, ["G20", "G21"])[0];
-				if (unitsCommand) {
+				if (unitsCommand && !/^\s*\$J=/i.test(line)) {
 					this.updateUnitsModal(unitsCommand);
 				}
 
@@ -560,7 +560,7 @@ class GrblController {
 
 				// Optimistically update units modal so toolchange/macros see the latest value before the next $G report
 				const unitsCommand = _.intersection(words, ["G20", "G21"])[0];
-				if (unitsCommand) {
+				if (unitsCommand && !/^\s*\$J=/i.test(line)) {
 					this.updateUnitsModal(unitsCommand);
 				}
 
@@ -741,6 +741,10 @@ class GrblController {
 		});
 
 		this.runner.on("status", (res) => {
+			this.emit("controller:heartbeat", Boolean(res.pinState?.P));
+			if (res.activeState === "Hold" && this.workflow.state === WORKFLOW_STATE_RUNNING) {
+				this.workflow.pause();
+			}
 			if (this.initPending && this.canRunStartupCommands()) {
 				this.requestInit();
 			}
@@ -971,6 +975,7 @@ class GrblController {
 		});
 
 		this.runner.on("parserstate", (res) => {
+			this.emit("controller:reported-units", this.runner.getModalGroup().units);
 			//finished searching gCode file for errors
 			if (
 				this.sender.state.finishTime > 0 &&
@@ -1015,7 +1020,7 @@ class GrblController {
 		});
 
 		this.runner.on("startup", (res) => {
-            if (this.failActiveJob("Controller reset")) return;
+			this.failActiveJob("Controller reset");
 			this.emit("serialport:read", res.raw);
 
 			// The startup message always prints upon startup, after a reset, or at program end.
