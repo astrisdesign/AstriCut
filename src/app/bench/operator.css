@@ -425,3 +425,31 @@ header h1 {
         font-size: 0.82rem;
     }
 }
+#job {
+    flex: 1 1 9rem;
+    align-self: center;
+    min-height: 0;
+    padding: 0 0.2rem;
+}
+article {
+    container-type: inline-size;
+}
+/* When the bar wraps, the status fills the first row beside the work system. */
+@container (max-width: 860px) {
+    .bar {
+        row-gap: 0;
+    }
+    #job,
+    .bar::after {
+        order: 1;
+    }
+    .bar::after {
+        content: "";
+        flex-basis: 100%;
+    }
+    .axes,
+    #home {
+        order: 2;
+        margin-top: 0.45rem;
+    }
+}

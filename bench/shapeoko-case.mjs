@@ -141,25 +141,27 @@ export async function setupCase(page, sim, sensor) {
     assert(await page.locator('#run').isDisabled());
     await page.locator('#file').setInputFiles('fixtures/terraces.nc');
     await waitText('bounds', '18.00 mm');
-    if (process.env.ASTRICUT_SCREENSHOTS) {
+    const shots = async (name, open) => {
         const directory = process.env.ASTRICUT_SCREENSHOTS;
+        if (!directory) return;
         await mkdir(directory, { recursive: true });
         for (const [width, height] of [
             [1440, 900],
             [800, 630],
         ]) {
             await page.setViewportSize({ width, height });
-            if (width === 800)
+            if (open && width === 800)
                 await click('summary:text("Probe & tool change")');
             await page.evaluate(() => {
                 window.scrollTo(0, 0);
                 document.querySelector('aside').scrollTop = 0;
             });
             await page.screenshot({
-                path: directory + '/workstation-' + width + '.png',
+                path: directory + '/' + name + '-' + width + '.png',
             });
         }
-    }
+    };
+    await shots('workstation', true);
     const program = Array.from(
         { length: 130 },
         (_, i) => 'G1 X' + i + ' F100',
@@ -185,6 +187,7 @@ export async function setupCase(page, sim, sensor) {
     await page.waitForFunction(
         () => document.getElementById('run').textContent === 'Pause',
     );
+    await shots('running');
     const priorResets = sim.trace.realtime.filter((b) => b === 24).length;
     await click('#stop');
     await page.waitForTimeout(350);
