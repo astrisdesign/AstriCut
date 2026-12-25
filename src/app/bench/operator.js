@@ -37,6 +37,117 @@ const available = () =>
     machine === 'Idle' &&
     !probe &&
     !homing;
+const pages = [
+    ['Window', 'header'],
+    ['Machine status', '.strip'],
+    ['Toolpath', 'article'],
+    ['Machine controls', '.bar'],
+    ['Connection', 'aside section:nth-child(1)'],
+    ['Jog', 'aside section:nth-child(2)'],
+    ['Tool offset', '#tool'],
+    ['Job overrides', 'aside section:nth-child(4)'],
+    ['Controller traffic', '.console'],
+];
+function showPage(name) {
+    $('page').value = name;
+    $('setter-settings').hidden = name !== 'Tool offset';
+    const controls = {
+        Window: ['Simulator', 'Shapeoko 5 Pro'],
+        'Machine status': ['Position units', 'mm'],
+        Toolpath: ['View', '[data-view]'],
+        'Machine controls': ['Work system', '#wcs'],
+        Connection: ['Simulator endpoint', '127.0.0.1:9236'],
+        Jog: ['Increment (mm)', '#step'],
+        'Job overrides': ['Feed', '[data-override="feedOverride"]'],
+        'Controller traffic': ['Traffic log', '#clear'],
+    };
+    const box = $('setting-values');
+    box.replaceChildren();
+    if (!controls[name]) return;
+    const [label, target] = controls[name];
+    const heading = document.createElement('h3');
+    heading.textContent = label;
+    box.append(heading);
+    if (!target.startsWith('#') && !target.startsWith('[')) {
+        box.append(target);
+        return;
+    }
+    const source = document.querySelector(target);
+    if (source.tagName === 'SELECT') {
+        const select = source.cloneNode(true);
+        select.removeAttribute('id');
+        select.removeAttribute('data-override');
+        select.value = source.value;
+        select.setAttribute('aria-label', label);
+        select.onchange = () => {
+            if (!source.disabled) {
+                source.value = select.value;
+                source.dispatchEvent(new Event('change'));
+            }
+            select.value = source.value;
+        };
+        box.append(select);
+    } else
+        for (const button of document.querySelectorAll(target)) {
+            const action = document.createElement('button');
+            action.textContent = button.textContent;
+            action.onclick = () => button.click();
+            box.append(action);
+        }
+}
+for (const [name, selector] of pages) {
+    const host = document.querySelector(selector);
+    host.classList.add('settings-host');
+    const cog = document.createElement('button');
+    cog.className = 'cog';
+    cog.textContent = '⚙';
+    cog.title = name + ' settings';
+    cog.setAttribute('aria-label', cog.title);
+    cog.onclick = () => {
+        showPage(name);
+        if (!$('settings').open) $('settings').show();
+    };
+    host.append(cog);
+    $('page').add(new Option(name, name));
+}
+$('page').onchange = () => showPage($('page').value);
+$('close-settings').onclick = () => $('settings').close();
+function validSetter(p) {
+    return (
+        p &&
+        ['x', 'y', 'z'].every(
+            (axis) =>
+                Number.isFinite(p[axis]) &&
+                p[axis] <= -1.5 &&
+                p[axis] >= (axis === 'z' ? -155 : -1250),
+        )
+    );
+}
+let setter;
+try {
+    setter = JSON.parse(localStorage.getItem('astricut.sim.setter'));
+} catch {}
+function capturePosition() {
+    if (
+        !homed ||
+        !available() ||
+        pending ||
+        status.pinState?.P ||
+        modal.units !== 'G21'
+    )
+        return;
+    const pos = Object.fromEntries(
+        ['x', 'y', 'z'].map((axis) => [axis, parseFloat(status.mpos?.[axis])]),
+    );
+    if (validSetter(pos)) return pos;
+}
+$('capture').onclick = () => {
+    const pos = capturePosition();
+    if (!pos) return;
+    localStorage.setItem('astricut.sim.setter', JSON.stringify(pos));
+    setter = pos;
+    render();
+};
 let file,
     requiresToolChange = false;
 function setFile(selected) {
@@ -108,6 +219,12 @@ function render() {
         el.disabled = Boolean(blocked);
         el.title = blocked || el.textContent;
     }
+    $('capture').disabled = !capturePosition();
+    $('setter-position').textContent = validSetter(setter)
+        ? ['x', 'y', 'z']
+              .map((a) => a.toUpperCase() + ' ' + setter[a].toFixed(3))
+              .join('  ') + ' mm'
+        : 'Unconfigured';
     const field = $('offset');
     field.disabled = !!probe || !!pending || running();
     if (document.activeElement !== field)
@@ -247,6 +364,38 @@ socket.on('controller:state', (_, state) => {
         delete tool.rebase;
         saveTool();
     }
+    if (probe?.stage && machine === 'Idle') {
+        const at = (axis, target) =>
+            Math.abs(parseFloat(pos?.[axis]) - target) < 0.002;
+        if (
+            !homed ||
+            modal.spindle !== 'M5' ||
+            modal.units !== 'G21' ||
+            modal.distance !== 'G90' ||
+            status.pinState?.P ||
+            modal.wcs !== probe.wcs
+        ) {
+            $('stop').click();
+            return;
+        }
+        if (probe.stage === 'clearance' && at('z', probe.start)) {
+            probe.stage = 'traverse';
+            note = 'Positioning over BitSetter';
+            cmd('gcode', 'G53 G0 X' + probe.x + ' Y' + probe.y);
+        } else if (
+            probe.stage === 'traverse' &&
+            at('z', probe.start) &&
+            at('x', probe.x) &&
+            at('y', probe.y)
+        ) {
+            delete probe.stage;
+            note = 'Probing at 75 mm/min…';
+            cmd('gcode', [
+                'G21 G91 G38.2 Z-' + probe.stroke.toFixed(3) + ' F75',
+                'G90',
+            ]);
+        }
+    }
     if (pending && canApply()) settle();
     if (note.endsWith('Retract.') && !status.pinState?.P) note = '';
     if (waiting && machine === 'Idle') finish();
@@ -278,7 +427,7 @@ socket.on('serialport:read', (line) => {
     if (/^(Grbl |ALARM:|error:)/i.test(line))
         invalidateSetup('Controller reset or fault. Home again.');
     const hit = /^\[PRB:([-+\d.]+),([-+\d.]+),([-+\d.]+):([01])\]/.exec(line);
-    if (probe && hit) {
+    if (probe && !probe.stage && hit) {
         clearTimeout(timer);
         const attempt = probe;
         probe = null;
@@ -449,7 +598,6 @@ function invalidateSetup(reason) {
     clearTimeout(timer);
     probe = pending = null;
     homing = homed = false;
-    $('armed').checked = false;
     note = reason;
 }
 // The unmet condition for a probe action, or '' when it may run.
@@ -470,17 +618,22 @@ function probeBlocker(kind) {
     )
         return 'No position';
     if (!(stroke >= 0.1 && stroke <= 10)) return 'Stroke 0.1 to 10 mm';
-    if (Number(p.z) - stroke < -155) return 'Stroke exceeds Z travel';
+    if (
+        !['x', 'y', 'z'].every((axis) => Number.isFinite(parseFloat(p?.[axis])))
+    )
+        return 'No machine position';
+    if (parseFloat(p.z) > -1.5) return 'Outside referenced Z travel';
+    if (!validSetter(setter)) return 'BitSetter position required';
+    if (setter.z - stroke < -155) return 'Stroke exceeds Z travel';
     if (kind === 'update') {
         if (!tool) return 'Measure Offset first';
         if (tool.wcs !== modal.wcs) return 'Offset is for ' + tool.wcs;
         if (
             Number.isFinite(tool.x) &&
-            Math.hypot(Number(p.x) - tool.x, Number(p.y) - tool.y) > 0.1
+            Math.hypot(setter.x - tool.x, setter.y - tool.y) > 0.1
         )
-            return 'Return to the BitSetter XY';
+            return 'Measure Offset at this BitSetter';
     }
-    if (!$('armed').checked) return 'Confirm VFD off and probe checked';
     return '';
 }
 // After contact: store the offset, or shift work Z for the new tool.
@@ -609,39 +762,38 @@ document.querySelectorAll('[data-probe]').forEach(
                 )
             )
                 return;
-            const start = Number(status.mpos.z),
-                stroke = $('stroke').valueAsNumber;
+            // Traverse at referenced simulator home Z. Probe the full descent,
+            // so a longer replacement tool cannot hit the setter on a rapid.
+            const start = -1.5;
+            const stroke = start - setter.z + $('stroke').valueAsNumber;
             probe = {
                 kind,
                 start,
                 stroke,
                 baseline: tool?.value,
                 fresh: fresh(),
-                x: Number(status.mpos.x),
-                y: Number(status.mpos.y),
+                x: setter.x,
+                y: setter.y,
                 wcs: modal.wcs,
                 offset: Number(status.wco.z),
+                stage: 'clearance',
             };
-            $('armed').checked = false;
-            note = 'Probing at 75 mm/min…';
-            cmd('gcode', [
-                'G21 G91 G38.2 Z-' + stroke.toFixed(3) + ' F75',
-                'G90',
-            ]);
-            timer = setTimeout(() => $('stop').click(), 20000);
+            note = 'Retracting to clearance';
+            cmd('gcode', 'G53 G0 Z' + start);
+            timer = setTimeout(() => $('stop').click(), 180000);
             render();
         }),
 );
-for (const id of ['armed', 'stroke'])
-    $(id).oninput = () => {
-        note = '';
-        render();
-    };
+$('stroke').oninput = () => {
+    note = '';
+    render();
+};
 // Typed offset: kept, never marked measured.
 $('offset').onchange = () => {
     const value = Number($('offset').value.trim());
     if (
         $('offset').value.trim() &&
+        /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test($('offset').value.trim()) &&
         Number.isFinite(value) &&
         Math.abs(value) <= 300
     ) {
@@ -653,7 +805,7 @@ $('offset').onchange = () => {
         };
         saveTool();
         note = '';
-    } else note = 'Offset must be a number within ±300 mm';
+    }
     $('offset').blur();
     render();
 };
@@ -688,6 +840,7 @@ window.addEventListener('keydown', (e) => {
     if (
         !available() ||
         pending ||
+        e.target.closest?.('#settings') ||
         !arrows[e.key] ||
         e.repeat ||
         jogging ||

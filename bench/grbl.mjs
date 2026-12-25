@@ -132,7 +132,7 @@ export function simulator({
                 );
                 status();
             }
-            if (/^G0?1?\s+[XYZ]|^\$J=/i.test(cmd)) {
+            if (/^(?:G53 )?G0?1?\s+[XYZ]|^\$J=/i.test(cmd)) {
                 count++;
                 if (count === at && fault) {
                     if (fault === 'drop') return socket.destroy();
@@ -148,7 +148,7 @@ export function simulator({
                         Number(value) * (cmd.startsWith('$J') ? 1 : units) +
                         (relative || cmd.startsWith('$J')
                             ? 0
-                            : offsets[workspace][axis]);
+                            : cmd.startsWith('G53 ') ? 0 : offsets[workspace][axis]);
                 }
                 if (target.Z > sensor.trip) pin = false;
                 trace.lastMoveAck = Date.now();

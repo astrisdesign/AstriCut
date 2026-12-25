@@ -26,7 +26,6 @@ export async function setupCase(page, sim, sensor) {
         }
     };
     const measure = async (kind) => {
-        await page.locator('#armed').check();
         await click('[data-probe="' + kind + '"]');
     };
     const dialogs = [];
@@ -85,11 +84,40 @@ export async function setupCase(page, sim, sensor) {
     await click('[data-view="Fit"]');
     await click('[data-view="Iso"]');
     assert.equal(await pixels(), original);
-    await page.locator('#armed').check();
+    assert.equal(await page.locator('#armed').count(), 0);
     assert(await page.locator('[data-probe=measure]').isDisabled());
     await click('#home');
     await waitText('probe-note', 'Homed');
     assert(sim.trace.lines.includes('$H'));
+    assert(await page.locator('[data-probe=measure]').isDisabled());
+    for (const cog of await page.locator('.cog').all()) {
+        const expected = (await cog.getAttribute('title')).replace(
+            / settings$/,
+            '',
+        );
+        await cog.click();
+        assert.equal(await page.locator('#page').inputValue(), expected);
+        await click('#close-settings');
+    }
+    await click('[title="Tool offset settings"]');
+    await click('#capture');
+    assert.equal(
+        await page.evaluate(
+            () => JSON.parse(localStorage.getItem('astricut.sim.setter')).x,
+        ),
+        -1.5,
+    );
+    await shots('settings');
+    await page.reload();
+    await waitText('machine', 'Idle');
+    await click('[title="Tool offset settings"]');
+    await waitText('setter-position', 'X -1.500');
+    assert(await page.locator('#capture').isDisabled());
+    await click('#close-settings');
+    await click('#home');
+    await waitText('probe-note', 'Homed');
+    await click('[title="Tool offset settings"]');
+    await click('#close-settings');
     for (const workspace of ['G55', 'G54']) {
         await page.locator('#wcs').selectOption(workspace);
         await page.waitForFunction(
@@ -154,7 +182,7 @@ export async function setupCase(page, sim, sensor) {
         offsets[0].Y,
         offsets.slice(1),
     ]);
-    await page.locator('#armed').check();
+    assert.equal(await page.locator('#armed').count(), 0);
     assert(await page.locator('[data-probe=update]').isDisabled());
     assert.equal(
         await page.locator('[data-probe=update]').getAttribute('title'),
@@ -212,9 +240,14 @@ export async function setupCase(page, sim, sensor) {
         () => document.getElementById('tool-state').textContent === '',
     );
     assert.equal(writes().length, count);
-    await page.locator('#offset').fill('abc');
-    await page.locator('#offset').press('Enter');
-    assert.equal(await offset(), '1.250');
+    const hint = 'Offset must be a number within ±300 mm';
+    assert.equal(await page.locator('#offset').getAttribute('title'), hint);
+    for (const invalid of ['abc', '301', '-301', '0x20']) {
+        await page.locator('#offset').fill(invalid);
+        await page.locator('#offset').press('Enter');
+        assert.equal(await offset(), '1.250');
+        assert(!(await page.locator('body').innerText()).includes(hint));
+    }
     await shots('tool-stale');
     // Update Tool from a typed baseline asks first and stays unmeasured.
     sensor.trip = -3.0;
@@ -235,22 +268,25 @@ export async function setupCase(page, sim, sensor) {
             'Offset is for G54',
     );
     await page.locator('#wcs').selectOption('G54');
-    await click('[data-jog="X+"]');
-    await page.waitForFunction(
-        () =>
-            document.querySelector('[data-probe=update]').title ===
-            'Return to the BitSetter XY',
-    );
     await click('[data-jog="X−"]');
-    await page.waitForFunction(
-        () =>
-            document.querySelector('[data-probe=update]').title ===
-            'Confirm VFD off and probe checked',
-    );
+    await waitText('position', 'X -2.500');
+    await measure('update');
+    await waitText('probe-note', 'Work Z updated');
+    await retract();
+    const path = sim.trace.lines
+        .filter((line) => /G53|G38/.test(line))
+        .slice(-3);
+    assert.deepEqual(path, [
+        'G53 G0 Z-1.5',
+        'G53 G0 X-1.5 Y-1.5',
+        'G21 G91 G38.2 Z-3.000 F75',
+    ]);
     // A failed probe writes no work Z.
     count = writes().length;
     const before = zero();
+    await click('[title="Tool offset settings"]');
     await page.locator('#stroke').fill('0.2');
+    await click('#close-settings');
     await measure('update');
     await waitText('machine', 'Fault');
     await page.waitForTimeout(300);
@@ -261,7 +297,9 @@ export async function setupCase(page, sim, sensor) {
         JSON.stringify([offsets[0].X, offsets[0].Y, offsets.slice(1)]),
         untouched,
     );
+    await click('[title="Tool offset settings"]');
     await page.locator('#stroke').fill('3');
+    await click('#close-settings');
     await click('#home');
     await waitText('probe-note', 'Homed');
     await click('#stop');

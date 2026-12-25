@@ -8,7 +8,7 @@
   </head>
   <body>
     <header>
-      <b class="mark" aria-hidden="true">A</b>
+      <img class="brand" src="./bench/astricut.svg" alt="">
       <h1>AstriCut</h1>
       <i>1.6.6</i>
     </header>
@@ -119,7 +119,7 @@
             <label class="axis offset" id="offset-field"
               ><span>Z</span
               ><input
-                id="offset"
+                id="offset" title="Offset must be a number within ±300 mm"
                 inputmode="decimal"
                 autocomplete="off"
                 aria-label="Tool offset (mm)"
@@ -130,21 +130,6 @@
               <button data-probe="measure">Measure Offset</button
               ><button data-probe="update">Update Tool</button>
             </div>
-            <label
-              ><input id="armed" type="checkbox">
-              VFD off, over BitSetter, probe circuit checked</label
-            >
-            <label
-              >Stroke (mm)
-              <input
-                id="stroke"
-                type="number"
-                min="0.1"
-                max="10"
-                step="0.1"
-                value="3"
-              ></label
-            >
             <small id="probe-note"></small>
           </div>
         </section>
@@ -194,6 +179,26 @@
         </section>
       </aside>
     </main>
+    <dialog id="settings">
+      <div><strong>Settings</strong> <button id="close-settings" aria-label="Close settings">×</button></div>
+      <label>Page <select id="page"></select></label>
+      <section id="setting-values"></section>
+      <section id="setter-settings" hidden>
+        <h3>BitSetter</h3><output id="setter-position"></output>
+        <button id="capture">Record machine position</button>
+            <label
+              >Stroke (mm)
+              <input
+                id="stroke"
+                type="number"
+                min="0.1"
+                max="10"
+                step="0.1"
+                value="3"
+              ></label
+            >
+      </section>
+    </dialog>
     <script type="module" src="./bench/operator.js"></script>
   </body>
 </html>
