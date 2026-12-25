@@ -455,3 +455,43 @@ article {
         font-size: 1.6rem;
     }
 }
+/* Tool offset: an editable field in the DRO style. */
+.pad .axis.offset {
+    font-size: 1.6rem;
+    gap: 0;
+    border-width: 2px;
+}
+.axis.offset span {
+    color: #ffc49a;
+    font: 600 1em ui-monospace, Consolas, monospace;
+    padding: 0.1rem 0.45rem;
+}
+.axis.offset input {
+    flex: 1;
+    min-width: 0;
+    width: 0;
+    border: 0;
+    background: transparent;
+    text-align: right;
+    font: 600 1em ui-monospace, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    padding: 0.1rem 0.45rem;
+}
+.axis.offset input:focus {
+    outline: none;
+}
+.axis.offset:focus-within {
+    outline: 2px solid white;
+}
+.axis.offset.fresh {
+    border: 2px solid #2e7d32;
+}
+.axis.offset.stale {
+    border: 2px dashed #e8892c;
+}
+#tool .row {
+    padding: 0;
+}
+#tool .row button {
+    flex: 1;
+}

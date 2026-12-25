@@ -113,49 +113,40 @@
             ><button data-jog="Z−">Z−</button><button data-jog="Z+">Z+</button>
           </div>
         </section>
-        <section>
-          <details>
-            <summary>Probe &amp; tool change</summary>
-            <div class="pad">
-              <small
-                >Home first. Switch the VFD off and jog over the plate or fixed
-                sensor, within the selected stroke. Use the same sensor position
-                for both tools.</small
-              >
-              <label
-                >Stroke (mm)
-                <input
-                  id="stroke"
-                  type="number"
-                  min="0.1"
-                  max="10"
-                  step="0.1"
-                  value="3"
-                ></label
-              >
-              <label
-                >Plate thickness (mm)
-                <input
-                  id="plate"
-                  type="number"
-                  min="0"
-                  max="50"
-                  step="0.01"
-                ></label
-              >
-              <label
-                ><input id="armed" type="checkbox">
-                VFD off, aligned, probe circuit checked</label
-              >
-              <div class="row">
-                <button data-probe="plate">Touch plate</button
-                ><button data-probe="reference">Measure reference</button
-                ><button data-probe="change">Measure new tool</button>
-              </div>
-              <small id="probe-note">No reference measured.</small
-              ><button id="apply">Apply work Z</button>
+        <section id="tool">
+          <h2>Tool offset</h2>
+          <div class="pad">
+            <label class="axis offset" id="offset-field"
+              ><span>Z</span
+              ><input
+                id="offset"
+                inputmode="decimal"
+                autocomplete="off"
+                aria-label="Tool offset (mm)"
+                placeholder="—"
+              ></label
+            ><small id="tool-state"></small>
+            <div class="row">
+              <button data-probe="measure">Measure Offset</button
+              ><button data-probe="update">Update Tool</button>
             </div>
-          </details>
+            <label
+              ><input id="armed" type="checkbox">
+              VFD off, over BitSetter, probe circuit checked</label
+            >
+            <label
+              >Stroke (mm)
+              <input
+                id="stroke"
+                type="number"
+                min="0.1"
+                max="10"
+                step="0.1"
+                value="3"
+              ></label
+            >
+            <small id="probe-note"></small>
+          </div>
         </section>
         <section>
           <details>

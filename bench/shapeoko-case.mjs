@@ -29,7 +29,29 @@ export async function setupCase(page, sim, sensor) {
         await page.locator('#armed').check();
         await click('[data-probe="' + kind + '"]');
     };
-    page.on('dialog', (dialog) => dialog.accept());
+    const dialogs = [];
+    page.on('dialog', (dialog) => {
+        dialogs.push(dialog.message());
+        dialog.accept();
+    });
+    const shots = async (name) => {
+        const directory = process.env.ASTRICUT_SCREENSHOTS;
+        if (!directory) return;
+        await mkdir(directory, { recursive: true });
+        for (const [width, height] of [
+            [1440, 900],
+            [800, 630],
+        ]) {
+            await page.setViewportSize({ width, height });
+            await page.evaluate(() => {
+                window.scrollTo(0, 0);
+                document.querySelector('aside').scrollTop = 0;
+            });
+            await page.screenshot({
+                path: directory + '/' + name + '-' + width + '.png',
+            });
+        }
+    };
     await page.locator('#file').setInputFiles('fixtures/terraces.nc');
     await waitText('bounds', '18.00 mm');
     const canvas = page.locator('#preview');
@@ -63,11 +85,10 @@ export async function setupCase(page, sim, sensor) {
     await click('[data-view="Fit"]');
     await click('[data-view="Iso"]');
     assert.equal(await pixels(), original);
-    await click('summary:text("Probe & tool change")');
     await page.locator('#armed').check();
-    assert(await page.locator('[data-probe=reference]').isDisabled());
+    assert(await page.locator('[data-probe=measure]').isDisabled());
     await click('#home');
-    await waitText('probe-note', 'Homed.');
+    await waitText('probe-note', 'Homed');
     assert(sim.trace.lines.includes('$H'));
     for (const workspace of ['G55', 'G54']) {
         await page.locator('#wcs').selectOption(workspace);
@@ -102,36 +123,149 @@ export async function setupCase(page, sim, sensor) {
         );
     }
     await waitText('wz', '0.000');
-    await measure('reference');
-    await waitText('probe-note', 'Reference trip -3.500');
+    // Tool offset D = work Z zero − BitSetter trip, both machine Z.
+    // The tip lands on the work plane when work zero − trip stays D, so with
+    // the simulated sensor that invariant is the physical plane.
+    const offsets = sim.trace.offsets;
+    const zero = () => offsets[0].Z;
+    const writes = () => sim.trace.lines.filter((l) => l.startsWith('G10'));
+    const border = async () =>
+        (await page.locator('#offset-field').getAttribute('class'))
+            .trim()
+            .split(' ')
+            .at(-1);
+    const offset = () => page.locator('#offset').inputValue();
+    const settle = async (test, label) => {
+        for (let i = 0; i < 100 && !test(); i++) await page.waitForTimeout(50);
+        assert(test(), label);
+    };
+    const retract = async () => {
+        const z = (await page.locator('#position').innerText()).match(
+            /Z (-?[\d.]+)/,
+        )[1];
+        await click('[data-jog="Z+"]');
+        await waitText('position', 'Z ' + (Number(z) + 1).toFixed(3));
+        await page.waitForFunction(
+            () => document.getElementById('machine').textContent === 'Idle',
+        );
+    };
+    const untouched = JSON.stringify([
+        offsets[0].X,
+        offsets[0].Y,
+        offsets.slice(1),
+    ]);
     await page.locator('#armed').check();
-    assert(await page.locator('[data-probe=change]').isDisabled());
-    await click('[data-jog="Z+"]');
-    await waitText('position', '-2.540');
+    assert(await page.locator('[data-probe=update]').isDisabled());
+    assert.equal(
+        await page.locator('[data-probe=update]').getAttribute('title'),
+        'Measure Offset first',
+    );
+    assert.equal(await offset(), '');
+    // Measure Offset records D and leaves the work system alone.
+    let count = writes().length;
+    const start = zero();
+    await measure('measure');
+    await waitText('probe-note', 'Offset measured');
+    assert.equal(await offset(), '2.000');
+    assert.equal(await border(), 'fresh');
+    assert.equal(writes().length, count);
+    assert.equal(zero(), start);
+    // Longer, shorter, then a successive change: one work Z write each, the
+    // stored offset recomputed against the corrected zero.
+    for (const trip of [-3.0, -3.8, -3.2]) {
+        await retract();
+        sensor.trip = trip;
+        count = writes().length;
+        await measure('update');
+        await waitText('probe-note', 'Work Z updated');
+        await settle(
+            () => Math.abs(zero() - trip - 2) < 0.001,
+            'plane kept for trip ' + trip,
+        );
+        assert.equal(writes().length, count + 1);
+        assert.equal(writes().at(-1), 'G10 L20 P0 Z-2.040');
+        await waitText('wz', '-2.040');
+        assert.equal(await offset(), '2.000');
+        assert.equal(await border(), 'fresh');
+    }
+    // Zeroing Z makes the offset stale; measuring again makes it fresh.
+    await retract();
+    await click('[data-zero="Z"]');
+    await waitText('wz', '0.000');
+    await settle(() => Math.abs(zero() + 2.24) < 0.001, 'Z zeroed');
+    assert.equal(await border(), 'stale');
+    await waitText('tool-state', 'Stale');
+    count = writes().length;
+    await measure('measure');
+    await waitText('probe-note', 'Offset measured');
+    assert.equal(await offset(), '0.960');
+    assert.equal(await border(), 'fresh');
+    assert.equal(writes().length, count);
+    await shots('tool-fresh');
+    // A typed offset is kept but never shown as measured.
+    await retract();
+    await page.locator('#offset').fill('1.25');
+    await page.locator('#offset').press('Enter');
+    assert.equal(await offset(), '1.250');
+    assert.equal(await border(), 'stale');
+    await waitText('tool-state', 'Not measured since Z zero');
+    assert.equal(writes().length, count);
+    await page.locator('#offset').fill('abc');
+    await page.locator('#offset').press('Enter');
+    assert.equal(await offset(), '1.250');
+    await shots('tool-stale');
+    // Update Tool from a typed baseline asks first and stays unmeasured.
     sensor.trip = -3.0;
-    await measure('change');
-    await waitText('probe-note', 'Contact at -3.000');
-    await click('#apply');
-    await waitText('wz', '-2.040');
-    await click('[data-jog="Z+"]');
-    await waitText('position', '-2.040');
-    await page.locator('#plate').fill('1.5');
-    await measure('plate');
-    await waitText('probe-note', 'Contact at -3.000');
-    await click('#apply');
-    await waitText('wz', '1.460');
-    await click('[data-jog="Z+"]');
-    await waitText('position', '-2.040');
+    const asked = dialogs.length;
+    await measure('update');
+    await waitText('probe-note', 'Work Z updated');
+    await settle(() => Math.abs(zero() + 1.75) < 0.001, 'typed baseline');
+    assert.equal(dialogs.length, asked + 1);
+    assert.match(dialogs.at(-1), /not measured after the last Z zero/);
+    assert.equal(await offset(), '1.250');
+    assert.equal(await border(), 'stale');
+    // Another work system or another XY blocks Update Tool.
+    await retract();
+    await page.locator('#wcs').selectOption('G55');
+    await page.waitForFunction(
+        () =>
+            document.querySelector('[data-probe=update]').title ===
+            'Offset is for G54',
+    );
+    await page.locator('#wcs').selectOption('G54');
+    await click('[data-jog="X+"]');
+    await page.waitForFunction(
+        () =>
+            document.querySelector('[data-probe=update]').title ===
+            'Return to the BitSetter XY',
+    );
+    await click('[data-jog="X−"]');
+    await page.waitForFunction(
+        () =>
+            document.querySelector('[data-probe=update]').title ===
+            'Confirm VFD off and probe checked',
+    );
+    // A failed probe writes no work Z.
+    count = writes().length;
+    const before = zero();
     await page.locator('#stroke').fill('0.2');
-    await measure('reference');
+    await measure('update');
     await waitText('machine', 'Fault');
-    assert(await page.locator('#apply').isDisabled());
+    await page.waitForTimeout(300);
+    assert.equal(writes().length, count);
+    assert.equal(zero(), before);
+    assert.equal(await offset(), '1.250');
+    assert.equal(
+        JSON.stringify([offsets[0].X, offsets[0].Y, offsets.slice(1)]),
+        untouched,
+    );
+    await page.locator('#stroke').fill('3');
     await click('#home');
-    await waitText('probe-note', 'Homed.');
+    await waitText('probe-note', 'Homed');
     await click('#stop');
     assert(await page.locator('#run').isDisabled());
     await click('#home');
-    await waitText('probe-note', 'Homed.');
+    await waitText('probe-note', 'Homed');
     await page.locator('#file').setInputFiles({
         name: 'change.nc',
         mimeType: 'text/plain',
@@ -141,27 +275,7 @@ export async function setupCase(page, sim, sensor) {
     assert(await page.locator('#run').isDisabled());
     await page.locator('#file').setInputFiles('fixtures/terraces.nc');
     await waitText('bounds', '18.00 mm');
-    const shots = async (name, open) => {
-        const directory = process.env.ASTRICUT_SCREENSHOTS;
-        if (!directory) return;
-        await mkdir(directory, { recursive: true });
-        for (const [width, height] of [
-            [1440, 900],
-            [800, 630],
-        ]) {
-            await page.setViewportSize({ width, height });
-            if (open && width === 800)
-                await click('summary:text("Probe & tool change")');
-            await page.evaluate(() => {
-                window.scrollTo(0, 0);
-                document.querySelector('aside').scrollTop = 0;
-            });
-            await page.screenshot({
-                path: directory + '/' + name + '-' + width + '.png',
-            });
-        }
-    };
-    await shots('workstation', true);
+    await shots('workstation');
     const program = Array.from(
         { length: 130 },
         (_, i) => 'G1 X' + i + ' F100',
@@ -182,7 +296,7 @@ export async function setupCase(page, sim, sensor) {
         0,
     );
     await click('#home');
-    await waitText('probe-note', 'Homed.');
+    await waitText('probe-note', 'Homed');
     await click('#run');
     await page.waitForFunction(
         () => document.getElementById('run').textContent === 'Pause',

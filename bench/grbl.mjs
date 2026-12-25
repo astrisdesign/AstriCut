@@ -33,6 +33,7 @@ export function simulator({
             finish = 0;
         const position = { X: 0, Y: 0, Z: 0 };
         const offsets = Array.from({ length: 6 }, () => ({ X: 0, Y: 0, Z: 0 }));
+        trace.offsets = offsets;
         let workspace = 0,
             homed = false,
             pin = false;

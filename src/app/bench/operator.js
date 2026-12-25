@@ -16,7 +16,20 @@ let status = {},
     modal = {},
     homed = false,
     homing = false;
-let probe, pending, reference, timer;
+let probe,
+    pending,
+    timer,
+    note = '';
+// Tool offset D = active work Z zero (machine) − BitSetter trip (machine).
+// measured: taken by probe against the work zero recorded in `wco`.
+let tool = JSON.parse(localStorage.getItem('astricut.tool') || 'null');
+const saveTool = () =>
+    localStorage.setItem('astricut.tool', JSON.stringify(tool));
+// Fresh: measured, same work system, and work Z zero unchanged since.
+const fresh = () =>
+    Boolean(tool?.measured) &&
+    tool.wcs === modal.wcs &&
+    Math.abs(Number(status.wco?.z) - tool.wco) < (tool.rebase ? 0.002 : 0.001);
 const available = () =>
     connected &&
     !running() &&
@@ -90,9 +103,26 @@ function render() {
         '[data-zero],[data-jog],#wcs,#send,#command',
     ))
         el.disabled = !available();
-    for (const el of document.querySelectorAll('[data-probe]'))
-        el.disabled = !probeReady(el.dataset.probe);
-    $('apply').disabled = pending?.kind === 'reference' || !canApply();
+    for (const el of document.querySelectorAll('[data-probe]')) {
+        const blocked = probeBlocker(el.dataset.probe);
+        el.disabled = Boolean(blocked);
+        el.title = blocked || el.textContent;
+    }
+    const field = $('offset');
+    field.disabled = !!probe || !!pending || running();
+    if (document.activeElement !== field)
+        field.value = tool ? tool.value.toFixed(3) : '';
+    $('offset-field').className =
+        'axis offset ' + (!tool ? '' : fresh() ? 'fresh' : 'stale');
+    $('tool-state').textContent = !tool
+        ? 'Not measured'
+        : fresh()
+          ? 'Measured after Z zero'
+          : tool.measured
+            ? 'Stale: Z zero changed after measuring'
+            : 'Not measured since Z zero';
+    $('probe-note').textContent =
+        note || (probe || pending ? '' : probeBlocker('measure'));
     for (const el of document.querySelectorAll('[data-override]'))
         el.disabled =
             !connected || !!fault || !Array.isArray(status.ov) || !!probe;
@@ -187,8 +217,7 @@ socket.on('controller:state', (_, state) => {
         clearTimeout(timer);
         fault = '';
         $('error-detail').hidden = $('source-line').hidden = true;
-        $('probe-note').textContent =
-            'Homed. Align over the sensor before measuring.';
+        note = 'Homed';
     }
     if (machine === 'Alarm')
         invalidateSetup('Alarm. Inspect the simulator and home again.');
@@ -207,14 +236,19 @@ socket.on('controller:state', (_, state) => {
                         Number(pos[axis] || 0).toFixed(3),
                 )
                 .join('  ');
-    if (pending?.kind === 'reference' && canApply()) {
-        reference = pending;
-        pending = null;
-        $('probe-note').textContent =
-            'Reference trip ' +
-            reference.trip.toFixed(3) +
-            ' mm. Retract before changing the tool.';
+    if (
+        tool?.rebase &&
+        tool.wcs === modal.wcs &&
+        Math.abs(Number(status.wco?.z) - tool.wco) < 0.002
+    ) {
+        // Recompute against the work zero the controller reports.
+        tool.wco = Number(status.wco.z);
+        tool.value = tool.wco - tool.trip;
+        delete tool.rebase;
+        saveTool();
     }
+    if (pending && canApply()) settle();
+    if (note.endsWith('Retract.') && !status.pinState?.P) note = '';
     if (waiting && machine === 'Idle') finish();
     render();
 });
@@ -242,9 +276,7 @@ socket.on('serialport:read', (line) => {
     if (/^Grbl /i.test(line) && (homed || probe || pending))
         fault = 'Controller reset. Inspect and home again.';
     if (/^(Grbl |ALARM:|error:)/i.test(line))
-        invalidateSetup(
-            'Controller reset or fault. Home and establish a new reference.',
-        );
+        invalidateSetup('Controller reset or fault. Home again.');
     const hit = /^\[PRB:([-+\d.]+),([-+\d.]+),([-+\d.]+):([01])\]/.exec(line);
     if (probe && hit) {
         clearTimeout(timer);
@@ -262,12 +294,7 @@ socket.on('serialport:read', (line) => {
             invalidateSetup('Invalid contact. Inspect and home again.');
         } else {
             pending = { ...attempt, trip };
-            $('probe-note').textContent =
-                attempt.kind === 'reference'
-                    ? 'Confirming reference position…'
-                    : 'Contact at ' +
-                      trip.toFixed(3) +
-                      ' mm. Apply work Z here, then retract.';
+            note = 'Contact at ' + trip.toFixed(3) + ' mm. Confirming…';
         }
         render();
     }
@@ -417,44 +444,83 @@ $('mdi').onsubmit = (e) => {
         $('command').value = '';
     }
 };
-function invalidateSetup(note) {
+function invalidateSetup(reason) {
     loadingJob = null;
     clearTimeout(timer);
-    probe = pending = reference = null;
+    probe = pending = null;
     homing = homed = false;
     $('armed').checked = false;
-    $('probe-note').textContent = note;
+    note = reason;
 }
-function probeReady(kind) {
-    const stroke = $('stroke').valueAsNumber,
-        plate = $('plate').valueAsNumber;
+// The unmet condition for a probe action, or '' when it may run.
+function probeBlocker(kind) {
+    const stroke = $('stroke').valueAsNumber;
     const p = status.mpos;
-    return (
-        available() &&
-        homed &&
-        !pending &&
-        $('armed').checked &&
-        !status.pinState?.P &&
-        modal.units === 'G21' &&
-        modal.distance === 'G90' &&
-        modal.spindle === 'M5' &&
-        Number.isFinite(Number(status.wco?.z)) &&
-        Number.isFinite(Number(status.wpos?.z)) &&
-        Number.isFinite(Number(p?.z)) &&
-        stroke >= 0.1 &&
-        stroke <= 10 &&
-        Number(p.z) - stroke >= -155 &&
-        (kind !== 'plate' || (plate >= 0 && plate <= 50)) &&
-        (kind !== 'change' ||
-            (reference &&
-                reference.wcs === modal.wcs &&
-                Math.hypot(
-                    Number(p.x) - reference.x,
-                    Number(p.y) - reference.y,
-                ) <= 0.1))
-    );
+    if (!available()) return probe || pending ? 'Probing' : 'Machine not ready';
+    if (!homed) return 'Not homed';
+    if (pending) return 'Confirming contact';
+    if (status.pinState?.P) return 'Probe contact: retract';
+    if (modal.units !== 'G21' || modal.distance !== 'G90')
+        return 'Requires G21 G90';
+    if (modal.spindle !== 'M5') return 'Spindle must be off';
+    if (
+        ![status.wco?.z, status.wpos?.z, p?.z].every((v) =>
+            Number.isFinite(Number(v)),
+        )
+    )
+        return 'No position';
+    if (!(stroke >= 0.1 && stroke <= 10)) return 'Stroke 0.1 to 10 mm';
+    if (Number(p.z) - stroke < -155) return 'Stroke exceeds Z travel';
+    if (kind === 'update') {
+        if (!tool) return 'Measure Offset first';
+        if (tool.wcs !== modal.wcs) return 'Offset is for ' + tool.wcs;
+        if (
+            Number.isFinite(tool.x) &&
+            Math.hypot(Number(p.x) - tool.x, Number(p.y) - tool.y) > 0.1
+        )
+            return 'Return to the BitSetter XY';
+    }
+    if (!$('armed').checked) return 'Confirm VFD off and probe checked';
+    return '';
+}
+// After contact: store the offset, or shift work Z for the new tool.
+function settle() {
+    const p = pending;
+    pending = null;
+    const zero = Number(status.wco.z);
+    if (p.kind === 'measure') {
+        tool = {
+            value: zero - p.trip,
+            measured: true,
+            wcs: p.wcs,
+            wco: zero,
+            trip: p.trip,
+            x: p.x,
+            y: p.y,
+        };
+        note = 'Offset measured. Retract.';
+    } else {
+        // New work zero T + D puts the new tip on the old plane.
+        const target = p.trip + p.baseline,
+            work = Number(status.mpos.z) - target;
+        if (!Number.isFinite(work)) return;
+        cmd('gcode', 'G10 L20 P0 Z' + work.toFixed(3));
+        tool = {
+            value: p.baseline,
+            measured: p.fresh,
+            wcs: p.wcs,
+            wco: target,
+            trip: p.trip,
+            x: p.x,
+            y: p.y,
+            rebase: true,
+        };
+        note = 'Work Z updated. Retract.';
+    }
+    saveTool();
 }
 function canApply() {
+    // Contact still held at the same place, work zero unchanged since start.
     return (
         pending &&
         available() &&
@@ -470,20 +536,6 @@ function canApply() {
         Math.abs(Number(status.wco?.z) - pending.offset) < 0.001
     );
 }
-$('apply').onclick = () => {
-    if (pending?.kind === 'reference' || !canApply()) return;
-    const work =
-        pending.kind === 'plate'
-            ? pending.plate + Number(status.mpos.z) - pending.trip
-            : Number(status.mpos.z) -
-              (reference.offset + pending.trip - reference.trip);
-    if (!Number.isFinite(work)) return;
-    cmd('gcode', 'G10 L20 P0 Z' + work.toFixed(3));
-    if (pending.kind === 'plate') reference = null;
-    pending = null;
-    $('probe-note').textContent = 'Work Z sent. Verify the DRO and retract.';
-    render();
-};
 $('stop').onclick = () => {
     invalidateSetup('Stopped. Inspect the setup and home again.');
     fault = 'Stopped · Re-home before continuing.';
@@ -510,7 +562,6 @@ document.querySelectorAll('[data-zero]').forEach(
         (button.onclick = () => {
             if (!available()) return;
             pending = null;
-            if (button.dataset.zero.includes('Z')) reference = null;
             cmd(
                 'gcode',
                 'G10 L20 P0 ' +
@@ -521,7 +572,7 @@ document.querySelectorAll('[data-zero]').forEach(
 );
 $('wcs').onchange = () => {
     if (available()) {
-        pending = reference = null;
+        pending = null;
         cmd('gcode', $('wcs').value);
         render();
     }
@@ -547,22 +598,32 @@ document.querySelectorAll('[data-probe]').forEach(
     (button) =>
         (button.onclick = () => {
             const kind = button.dataset.probe;
-            if (!probeReady(kind)) return;
-            if (kind === 'reference') reference = null;
+            if (probeBlocker(kind)) return;
+            if (
+                kind === 'update' &&
+                !fresh() &&
+                !confirm(
+                    'The offset was not measured after the last Z zero. Update Tool with ' +
+                        tool.value.toFixed(3) +
+                        ' mm?',
+                )
+            )
+                return;
             const start = Number(status.mpos.z),
                 stroke = $('stroke').valueAsNumber;
             probe = {
                 kind,
                 start,
                 stroke,
-                plate: $('plate').valueAsNumber,
+                baseline: tool?.value,
+                fresh: fresh(),
                 x: Number(status.mpos.x),
                 y: Number(status.mpos.y),
                 wcs: modal.wcs,
                 offset: Number(status.wco.z),
             };
             $('armed').checked = false;
-            $('probe-note').textContent = 'Probing at 75 mm/min…';
+            note = 'Probing at 75 mm/min…';
             cmd('gcode', [
                 'G21 G91 G38.2 Z-' + stroke.toFixed(3) + ' F75',
                 'G90',
@@ -571,7 +632,38 @@ document.querySelectorAll('[data-probe]').forEach(
             render();
         }),
 );
-for (const id of ['armed', 'stroke', 'plate']) $(id).oninput = render;
+for (const id of ['armed', 'stroke'])
+    $(id).oninput = () => {
+        note = '';
+        render();
+    };
+// Typed offset: kept, never marked measured.
+$('offset').onchange = () => {
+    const value = Number($('offset').value.trim());
+    if (
+        $('offset').value.trim() &&
+        Number.isFinite(value) &&
+        Math.abs(value) <= 300
+    ) {
+        tool = {
+            value,
+            measured: false,
+            wcs: modal.wcs,
+            wco: Number(status.wco?.z),
+        };
+        saveTool();
+        note = '';
+    } else note = 'Offset must be a number within ±300 mm';
+    $('offset').blur();
+    render();
+};
+$('offset').onkeydown = (e) => {
+    if (e.key === 'Enter') $('offset').blur();
+    if (e.key === 'Escape') {
+        $('offset').value = tool ? tool.value.toFixed(3) : '';
+        $('offset').blur();
+    }
+};
 document.querySelectorAll('[data-override]').forEach(
     (el) =>
         (el.onchange = () => {
