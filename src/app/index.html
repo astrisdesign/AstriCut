@@ -10,11 +10,11 @@
     <header>
       <img class="brand" src="./bench/astricut.svg" alt="">
       <h1>AstriCut</h1>
-      <i>1.6.6</i>
+      <button id="display-units" aria-label="Switch display units">mm / in</button><i>1.6.6</i>
     </header>
     <section class="strip">
-      <strong id="machine">Disconnected</strong><span id="units">mm</span
-      ><span class="sim">SIMULATED</span
+      <strong id="machine">Disconnected</strong><span id="units">Controller —</span
+      ><span id="feed-rate"></span><span class="sim">SIMULATED</span
       ><code id="position" title="Machine position">Machine　X — Y — Z —</code>
     </section>
     <main>
@@ -29,6 +29,7 @@
             ></label
           ><span id="name">No file loaded</span><span id="progress"></span>
         </div>
+        <output id="program-warnings" role="status" hidden></output>
         <div class="camera">
           <strong>Toolpath</strong><button data-view="Iso">Iso</button
           ><button data-view="Top">Top</button
@@ -87,7 +88,7 @@
             ><button id="keys-tab" aria-pressed="false">Key bindings</button>
           </nav>
           <div id="key-help" class="pad" hidden>
-            Hold an arrow key to jog X or Y. Release the key or leave the window
+            Hold an arrow key to jog X or Y, or Page Up and Page Down to jog Z. Release the key or leave the window
             to cancel.
           </div>
           <div id="connection-panel" class="pad">
@@ -100,11 +101,11 @@
             Jog
             <label
               ><select id="step" aria-label="Jog increment">
-                <option>0.1</option>
-                <option selected>1</option>
-                <option>10</option>
+                <option value="0.1">0.1</option>
+                <option value="1" selected>1</option>
+                <option value="10">10</option>
               </select>
-              mm</label
+              <span data-unit>mm</span></label
             >
           </h2>
           <div class="row">
@@ -186,23 +187,12 @@
       <section id="setter-settings" hidden>
         <h3>BitSetter</h3><output id="setter-position"></output>
         <div class="setter-coordinates" aria-label="BitSetter machine coordinates (mm)">
-          <label>X (mm)<input id="setter-x" type="number" min="-1250" max="-1.5" step="any"></label>
-          <label>Y (mm)<input id="setter-y" type="number" min="-1250" max="-1.5" step="any"></label>
-          <label>Search Z (mm)<input id="setter-z" type="number" min="-155" max="-1.5" step="any"></label>
+          <label>X (<span data-unit>mm</span>)<input id="setter-x" type="number" min="-1250" max="-1.5" step="any"></label>
+          <label>Y (<span data-unit>mm</span>)<input id="setter-y" type="number" min="-1250" max="-1.5" step="any"></label>
+          <label>Approach Z (<span data-unit>mm</span>)<input id="setter-z" type="number" min="-155" max="-1.5" step="any"></label>
         </div>
         <button id="save-setter">Save coordinates</button>
         <button id="capture">Record machine position</button>
-            <label
-              >Stroke (mm)
-              <input
-                id="stroke"
-                type="number"
-                min="0.1"
-                max="10"
-                step="0.1"
-                value="3"
-              ></label
-            >
       </section>
     </dialog>
     <script type="module" src="./bench/operator.js"></script>

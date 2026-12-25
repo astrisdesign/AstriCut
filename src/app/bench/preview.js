@@ -34,6 +34,7 @@ export function viewer(canvas) {
     let vertices,
         colors,
         frames,
+        gridUnit = 1,
         doneLines = 0,
         center,
         floor,
@@ -74,7 +75,7 @@ export function viewer(canvas) {
                 vertices[i + 2] - center[2],
             );
         }
-        const step = 10 ** Math.floor(Math.log10(radius));
+        const step = gridUnit * 10 ** Math.floor(Math.log10(radius / gridUnit));
         const extent = Math.ceil(radius / step) * step;
         ctx.lineWidth = 0.8;
         ctx.strokeStyle = '#344046';
@@ -169,6 +170,10 @@ export function viewer(canvas) {
     fit('Iso');
     return {
         fit,
+        grid(mmPerUnit) {
+            gridUnit = mmPerUnit;
+            paint();
+        },
         progress(lines) {
             doneLines = lines;
             paint();

@@ -289,6 +289,10 @@ select {
     border-bottom: 1px solid #414141;
     min-width: 0;
 }
+#program-warnings {
+    padding: 0.4rem 0.65rem;
+    color: #ffc477;
+}
 #name {
     font-weight: 600;
 }
@@ -558,15 +562,13 @@ header.settings-host,
 #settings output {
     display: block;
 }
-#settings #stroke {
-    width: 5rem;
-}
 #setter-settings label {
     display: block;
     margin-top: 0.75rem;
 }
 
 .setter-coordinates {
+    align-items: flex-end;
     display: flex;
     gap: 0.35rem;
     margin-bottom: 0.5rem;

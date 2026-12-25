@@ -190,11 +190,26 @@ export async function setupCase(page, sim, sensor) {
     );
     assert.equal(await offset(), '');
     // Measure Offset records D and leaves the work system alone.
+    const runInchFile = async (name) => {
+        await page.locator('#file').setInputFiles({
+            name,
+            mimeType: 'text/plain',
+            buffer: Buffer.from('G20 G90\nG0 X0\nM5'),
+        });
+        await waitText('name', name);
+        await click('#run');
+        await waitText('job', 'Finished');
+        await waitText('units', 'G20');
+    };
+    const homesBeforeFiles = sim.trace.lines.filter((line) => line === '$H').length;
+    await runInchFile('inch-first.nc');
+    sensor.trip = -103.5;
     let count = writes().length;
     const start = zero();
     await measure('measure');
     await waitText('probe-note', 'Offset measured');
-    assert.equal(await offset(), '2.000');
+    await waitText('units', 'G20');
+    assert.equal(await offset(), '102.000');
     assert.equal(await border(), 'fresh');
     assert.equal(writes().length, count);
     assert.equal(zero(), start);
@@ -205,20 +220,28 @@ export async function setupCase(page, sim, sensor) {
     await page.locator('#setter-z').fill('-32');
     await click('#save-setter');
     await click('#close-settings');
-    for (const trip of [-32.25, -3.0, -3.8, -3.2]) {
-        if (trip !== -32.25) await retract();
+    for (const trip of [-132.25, -154.8, -103.0, -103.8, -103.2]) {
+        if (trip !== -132.25) await retract();
+        if (trip === -154.8) {
+            await runInchFile('inch-second.nc');
+            assert.equal(sim.trace.lines.filter((line) => line === '$H').length, homesBeforeFiles);
+        }
         sensor.trip = trip;
         count = writes().length;
         await measure('update');
         await waitText('probe-note', 'Work Z updated');
         await settle(
-            () => Math.abs(zero() - trip - 2) < 0.001,
+            () => Math.abs(zero() - trip - 102) < 0.001,
             'plane kept for trip ' + trip,
         );
+        await waitText('units', 'G20');
+        assert(sim.trace.lines.lastIndexOf('G20') > sim.trace.lines.lastIndexOf(writes().at(-1)));
         assert.equal(writes().length, count + 1);
-        assert.equal(writes().at(-1), 'G10 L20 P0 Z-2.040');
-        await waitText('wz', '-2.040');
-        assert.equal(await offset(), '2.000');
+        assert.equal(writes().at(-1), 'G10 L20 P0 Z-102.040');
+        if (trip === -154.8)
+            assert(sim.trace.lines.includes('G91 G38.2 Z-6.160 F200'));
+        await waitText('wz', '-102.040');
+        assert.equal(await offset(), '102.000');
         assert.equal(await border(), 'fresh');
     }
     await retract();
@@ -229,7 +252,7 @@ export async function setupCase(page, sim, sensor) {
     // Zeroing Z makes the offset stale; measuring again makes it fresh.
     await click('[data-zero="Z"]');
     await waitText('wz', '0.000');
-    await settle(() => Math.abs(zero() + 2.24) < 0.001, 'Z zeroed');
+    await settle(() => Math.abs(zero() + 102.24) < 0.001, 'Z zeroed');
     assert.equal(await border(), 'stale');
     await waitText('tool-state', 'Stale');
     count = writes().length;
@@ -259,11 +282,11 @@ export async function setupCase(page, sim, sensor) {
     }
     await shots('tool-stale');
     // Update Tool from a typed baseline asks first and stays unmeasured.
-    sensor.trip = -3.0;
+    sensor.trip = -103.0;
     const asked = dialogs.length;
     await measure('update');
     await waitText('probe-note', 'Work Z updated');
-    await settle(() => Math.abs(zero() + 1.75) < 0.001, 'typed baseline');
+    await settle(() => Math.abs(zero() + 101.75) < 0.001, 'typed baseline');
     assert.equal(dialogs.length, asked + 1);
     assert.match(dialogs.at(-1), /not measured after the last Z zero/);
     assert.equal(await offset(), '1.250');
@@ -284,18 +307,19 @@ export async function setupCase(page, sim, sensor) {
     await retract();
     const path = sim.trace.lines
         .filter((line) => /G53|G38/.test(line))
-        .slice(-3);
+        .slice(-6);
     assert.deepEqual(path, [
         'G53 G0 Z-1.5',
         'G53 G0 X-1.5 Y-1.5',
-        'G21 G91 G38.2 Z-3.000 F75',
+        'G53 G0 Z-1.5',
+        'G91 G38.2 Z-153.500 F800',
+        'G53 G0 Z-97.040',
+        'G91 G38.2 Z-7.300 F200',
     ]);
     // A failed probe writes no work Z.
     count = writes().length;
     const before = zero();
-    await click('[title="Tool offset settings"]');
-    await page.locator('#stroke').fill('0.2');
-    await click('#close-settings');
+    sensor.slowTrip = -160;
     await measure('update');
     await waitText('machine', 'Fault');
     await page.waitForTimeout(300);
@@ -306,9 +330,19 @@ export async function setupCase(page, sim, sensor) {
         JSON.stringify([offsets[0].X, offsets[0].Y, offsets.slice(1)]),
         untouched,
     );
-    await click('[title="Tool offset settings"]');
-    await page.locator('#stroke').fill('3');
-    await click('#close-settings');
+    delete sensor.slowTrip;
+    await click('#home');
+    await waitText('probe-note', 'Homed');
+    // The saved position now misses the physical switch by 3.5 mm.
+    sensor.x = -5;
+    const beforeMiss = sim.trace.lines.length;
+    await measure('update');
+    await waitText('machine', 'Fault');
+    assert(sim.trace.lines.slice(beforeMiss).some((line) => line.includes('F800')));
+    assert(!sim.trace.lines.slice(beforeMiss).some((line) => line.includes('F200')));
+    assert.equal(writes().length, count);
+    assert.equal(zero(), before);
+    delete sensor.x;
     await click('#home');
     await waitText('probe-note', 'Homed');
     await click('#stop');
