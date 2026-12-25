@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { setupCase } from './shapeoko-case.mjs';
 import { simulator } from './grbl.mjs';
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -52,6 +53,7 @@ const apiUrl = 'http://127.0.0.1:8106',
     url = 'http://127.0.0.1:5176';
 let browser;
 const cases = [
+    'shapeoko setup',
     'clean',
     'buffer pressure',
     'error on line',
@@ -95,7 +97,9 @@ try {
                 'socket drop': 'drop',
                 reconnect: 'drop',
             }[name];
+            const sensor = {trip:-3.5};
             const sim = simulator({
+                sensor,
                 fault,
                 split: name === 'split replies',
                 delay: 18,
@@ -139,14 +143,14 @@ try {
                         .setInputFiles('fixtures/' + f + '.nc');
                     await until(
                         async () =>
-                            (await page.locator('polyline').count()) === 1 &&
+                            (await page.locator('#empty[hidden]').count()) === 1 &&
                             (await page.locator('#units').innerText()) ===
                                 (f === 'inch' ? 'in' : 'mm'),
                         'preview',
                     );
                     assert.equal(
                         await page.locator('#bounds').innerText(),
-                        '25.40 × 12.70 mm',
+                        '25.40 × 12.70 × 0.00 mm',
                     );
                 }
                 await page.locator('#connect').click();
@@ -156,7 +160,9 @@ try {
                     'connected Idle',
                 );
                 await delay(700);
-                if (name === 'jog focus loss') {
+                if (name === 'shapeoko setup') {
+                    await setupCase(page, sim, sensor);
+                } else if (name === 'jog focus loss') {
                     await page.keyboard.down('ArrowRight');
                     await until(
                         () => sim.trace.lines.some((l) => l.startsWith('$J=')),

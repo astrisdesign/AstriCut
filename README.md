@@ -1,6 +1,6 @@
 # AstriCut
 
-Gcode sender for CNC machinery. This version runs a Grbl 1.1 simulator bench on Windows with WSL. The Windows Electron window uses gSender v1.6.6’s controller, TCP transport, character-counting sender and visualization worker. The operator view projects the toolpath onto XY. The server accepts only the loopback simulator at 127.0.0.1:9236.
+Gcode sender for CNC machinery. This version runs a Grbl 1.1 simulator bench on Windows with WSL. The Windows Electron window uses gSender v1.6.6’s controller, TCP transport, character-counting sender and visualization worker. The operator view displays XYZ toolpath segments with an interactive orthographic camera. The server accepts only the loopback simulator at 127.0.0.1:9236.
 
 ## Launch and edit
 
@@ -43,7 +43,7 @@ The setup script checks the official Windows Electron archive against the SHA-25
 
 ## Verification
 
-Close AstriCut before running the socket suite. The harness starts its own API, renderer and simulator, uses a temporary server profile, and runs all twelve cases twice. A failure exits nonzero and prints the case, observed job state and last controller lines.
+Close AstriCut before running the socket suite. The harness starts its own API, renderer and simulator, uses a temporary server profile, and runs all thirteen cases twice. A failure exits nonzero and prints the case, observed job state and last controller lines.
 
 ```bash
 export PATH="$HOME/.local/astricut-tools/node_modules/.bin:$PATH"
@@ -64,3 +64,13 @@ The laptop passed all twelve simulator cases in two consecutive rounds. The upst
 Modified from Sienci Labs’ gSender v1.6.6, commit `45eedd4b51e7f81df8c9fa4ba47adfaef20e275e`. Astris Design adapted the operator view, launcher and simulator bench in December 2026. The software is GPL-3.0-only. See LICENSE, COPYING and THIRD-PARTY-NOTICES for gSender and CNCjs attribution. The dark palette follows the observed AstriSense Pro view. The mark is plain lettering. Firmware binaries, vendor artwork, the tool mesh and private Astris assets are excluded.
 
 This build qualifies the simulated Grbl workflow. Real COM/USB, machine motion and grblHAL remain unqualified. PLAN.md records the reviewed scope and the later bench milestones.
+
+## Shapeoko setup on the simulator
+
+Home from **Coordinates**. The two coordinate rows show machine position and the selected work system (G54 through G59). Zero X, Y, Z, XY or XYZ at the current position. Zeroing sends an offset write without moving the tool or visiting the BitSetter. Jog in three axes using the selected metric step. Stop/reset interrupts the controller. After a controller or probe alarm, inspect the setup and home again. After a latched streaming fault, disconnect and reconnect before homing.
+
+For a fixed sensor, home, switch the VFD off, confirm the probe circuit, and jog into position over the sensor. In G21/G90 with the spindle stopped, use **Measure reference** within the selected stroke. Retract, change tools with the VFD off, return to the same XY within 0.1 mm, and **Measure new tool**. **Apply work Z** shifts the offset by the difference between reported contact heights. Retract before moving sideways. For a plate, enter its thickness and use **Touch plate**, then **Apply work Z**. The calculation accounts for the difference between the trip and stopped positions. A reset, disconnect, or probe failure discards the measurement. Use separate single-tool files. Embedded M6 jobs require splitting before Start.
+
+The bench's synthetic contact plane is Z −3.5 mm, two millimetres below its home. For the first simulated probe, stay at home XY and use a 3 mm stroke. The plane, overshoot and tool-length changes in the tests are simulated. The shop's observed BitSetter location and release distance have not been qualified in AstriCut. USB, automatic sensor travel, automatic in-file tool changes, and hardware recovery remain outside this simulator build.
+
+Open `fixtures/terraces.nc` for a nonplanar preview. Drag to orbit, Shift-drag to pan, scroll to zoom, and Fit to recenter. Solid lines are cuts and dashed lines are rapid moves. [Desktop workstation](docs/screenshots/workstation-1440.png) · [Compact workstation](docs/screenshots/workstation-800.png).

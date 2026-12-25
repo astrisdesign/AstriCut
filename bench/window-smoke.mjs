@@ -41,7 +41,7 @@ try {
         await page.waitForFunction(
             () =>
                 document.querySelector('#bounds').textContent ===
-                '25.40 × 12.70 mm',
+                '25.40 × 12.70 × 0.00 mm',
         );
         assert(
             await page.evaluate(

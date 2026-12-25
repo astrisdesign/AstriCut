@@ -1,5 +1,5 @@
 import { io } from 'socket.io-client';
-import { drawPreview } from './preview.js';
+import { viewer, drawPreview } from './preview.js';
 import { loadProgram, saveProgram } from './file-store.js';
 const $ = (id) => document.getElementById(id);
 const host = '127.0.0.1',
@@ -10,10 +10,32 @@ let connected = false,
     jogging = false,
     fault = '',
     waiting = false;
-let file;
+let jobFaulted = false,
+    awaitingReset = false;
+let status = {},
+    modal = {},
+    homed = false,
+    homing = false;
+let probe, pending, reference, timer;
+const available = () =>
+    connected &&
+    !running() &&
+    !fault &&
+    machine === 'Idle' &&
+    !probe &&
+    !homing;
+let file,
+    requiresToolChange = false;
+function setFile(selected) {
+    file = selected;
+    requiresToolChange = /M0*6(?![\d.])/i.test(
+        (file?.text || '').replace(/\([^)]*\)|;[^\r\n]*/g, ''),
+    );
+}
 let loading = true;
+let loadingJob;
 const cmd = (verb, ...args) => socket.emit('command', host, verb, ...args);
-const running = () => workflow !== 'idle' || waiting;
+const running = () => workflow !== 'idle' || waiting || Boolean(loadingJob);
 function render() {
     $('machine').textContent = connected
         ? fault
@@ -25,18 +47,40 @@ function render() {
     $('start').disabled =
         loading ||
         !file ||
+        requiresToolChange ||
         !connected ||
         machine !== 'Idle' ||
         running() ||
         !!fault;
     $('hold').disabled = !connected || workflow !== 'running';
     $('resume').disabled = !connected || workflow !== 'paused' || !!fault;
-    $('command').disabled = $('send').disabled =
-        !connected || running() || !!fault;
-    $('zero').disabled = $('send').disabled;
+    $('stop').disabled = !connected;
+    $('home').disabled =
+        awaitingReset ||
+        jobFaulted ||
+        !connected ||
+        running() ||
+        probe ||
+        homing ||
+        !['Idle', 'Alarm'].includes(machine);
+    for (const el of document.querySelectorAll(
+        '[data-zero],[data-jog],#wcs,#send,#command',
+    ))
+        el.disabled = !available();
+    for (const el of document.querySelectorAll('[data-probe]'))
+        el.disabled = !probeReady(el.dataset.probe);
+    $('apply').disabled = pending?.kind === 'reference' || !canApply();
+    $('start').disabled ||= !!probe || homing || !!pending;
+    for (const el of document.querySelectorAll('[data-override]'))
+        el.disabled =
+            !connected || !!fault || !Array.isArray(status.ov) || !!probe;
+
     $('file').disabled = loading || running();
     $('job').textContent =
         fault ||
+        (requiresToolChange
+            ? 'Embedded M6: load separate single-tool files and measure between jobs.'
+            : '') ||
         (running()
             ? 'Job ' + (waiting ? 'awaiting controller Idle' : workflow)
             : sessionStorage.getItem('astricut.finished') ||
@@ -46,38 +90,24 @@ function render() {
                     ? 'Ready'
                     : 'Load a file to start.'));
 }
+const camera = viewer($('preview'));
+document.querySelectorAll('[data-view]').forEach((button) => {
+    button.onclick = () => camera.fit(button.dataset.view);
+});
 function draw() {
     if (!file) return;
     $('name').textContent = file.name;
-    $('preview').replaceChildren();
+    camera.clear();
     drawPreview(
         file.text,
-        ({ points, bounds: [x, y, r, b], units }) => {
+        (vertices, colors, units) => {
             $('units').textContent = units;
-            const path = document.createElementNS(
-                'http://www.w3.org/2000/svg',
-                'polyline',
-            );
-            const pad = Math.max(r - x, b - y, 1) * 0.06;
-            $('preview').setAttribute(
-                'viewBox',
-                [x - pad, y - pad, r - x + 2 * pad, b - y + 2 * pad].join(' '),
-            );
-            path.setAttribute('points', points.join(' '));
-            for (const [k, v] of Object.entries({
-                stroke: '#e8ad84',
-                fill: 'none',
-                'stroke-width': 2,
-                'vector-effect': 'non-scaling-stroke',
-            }))
-                path.setAttribute(k, v);
+            const span = camera.load(vertices, colors);
             $('bounds').textContent =
-                (r - x).toFixed(2) + ' × ' + (b - y).toFixed(2) + ' mm';
-            $('preview').replaceChildren(path);
+                span.map((n) => n.toFixed(2)).join(' × ') + ' mm';
             $('empty').hidden = true;
         },
         (message) => {
-            $('preview').replaceChildren();
             $('bounds').textContent = '';
             $('empty').hidden = false;
             $('empty').textContent = message;
@@ -92,6 +122,7 @@ function log(text) {
 function interrupt(reason) {
     if (running() || sessionStorage.getItem('astricut.active'))
         fault = reason + ' · Job interrupted. Buffered moves may still run.';
+    invalidateSetup(reason);
     connected = false;
     machine = '';
     workflow = 'idle';
@@ -112,16 +143,59 @@ socket.on('serialport:close', () => interrupt('Controller disconnected'));
 socket.on('controller:state', (_, state) => {
     connected = true;
     machine = state?.status?.activeState || '';
+    status = state.status || {};
+    modal = state.parserstate?.modal || {};
+    if (modal.wcs) $('wcs').value = modal.wcs;
+    if (Array.isArray(status.ov)) {
+        for (const [i, key] of ['feed', 'rapid', 'spindle'].entries())
+            document.querySelector(
+                '[data-override="' + key + 'Override"]',
+            ).value = status.ov[i];
+    }
+    if (
+        homing &&
+        machine === 'Idle' &&
+        ['x', 'y', 'z'].every(
+            (a) => Math.abs(Number(status.mpos?.[a]) + 1.5) < 0.02,
+        )
+    ) {
+        homing = false;
+        homed = true;
+        clearTimeout(timer);
+        fault = '';
+        $('error-detail').hidden = $('source-line').hidden = true;
+        $('probe-note').textContent =
+            'Homed. Align over the sensor before measuring.';
+    }
+    if (machine === 'Alarm')
+        invalidateSetup('Alarm. Inspect the simulator and home again.');
+    if (status.wpos)
+        $('workpos').textContent =
+            (modal.wcs || 'Work') +
+            '　' +
+            ['x', 'y', 'z']
+                .map((a) => a.toUpperCase() + ' ' + status.wpos[a])
+                .join('  ');
     const pos = state?.status?.mpos;
     if (pos)
-        $('position').textContent = ['x', 'y', 'z']
-            .map(
-                (axis) =>
-                    axis.toUpperCase() +
-                    ' ' +
-                    Number(pos[axis] || 0).toFixed(3),
-            )
-            .join('  ');
+        $('position').textContent =
+            'Machine　' +
+            ['x', 'y', 'z']
+                .map(
+                    (axis) =>
+                        axis.toUpperCase() +
+                        ' ' +
+                        Number(pos[axis] || 0).toFixed(3),
+                )
+                .join('  ');
+    if (pending?.kind === 'reference' && canApply()) {
+        reference = pending;
+        pending = null;
+        $('probe-note').textContent =
+            'Reference trip ' +
+            reference.trip.toFixed(3) +
+            ' mm. Retract before changing the tool.';
+    }
     if (waiting && machine === 'Idle') finish();
     render();
 });
@@ -145,25 +219,72 @@ socket.on('workflow:state', (state) => {
 });
 socket.on('serialport:read', (line) => {
     log('< ' + line);
+    if (/^Grbl /i.test(line)) awaitingReset = false;
+    if (/^Grbl /i.test(line) && (homed || probe || pending))
+        fault = 'Controller reset. Inspect and home again.';
+    if (/^(Grbl |ALARM:|error:)/i.test(line))
+        invalidateSetup(
+            'Controller reset or fault. Home and establish a new reference.',
+        );
+    const hit = /^\[PRB:([-+\d.]+),([-+\d.]+),([-+\d.]+):([01])\]/.exec(line);
+    if (probe && hit) {
+        clearTimeout(timer);
+        const attempt = probe;
+        probe = null;
+        const trip = Number(hit[3]);
+        if (
+            hit[4] !== '1' ||
+            !Number.isFinite(trip) ||
+            trip > attempt.start + 0.01 ||
+            trip < attempt.start - attempt.stroke - 0.01 ||
+            Math.hypot(Number(hit[1]) - attempt.x, Number(hit[2]) - attempt.y) >
+                0.1
+        ) {
+            invalidateSetup('Invalid contact. Inspect and home again.');
+        } else {
+            pending = { ...attempt, trip };
+            $('probe-note').textContent =
+                attempt.kind === 'reference'
+                    ? 'Confirming reference position…'
+                    : 'Contact at ' +
+                      trip.toFixed(3) +
+                      ' mm. Apply work Z here, then retract.';
+        }
+        render();
+    }
+    if (/^Grbl /i.test(line)) render();
     if (/^ALARM:/i.test(line)) {
         fault = line + ' · Buffered moves may still run.';
         render();
     }
 });
 socket.on('job:fault', (reason) => {
+    jobFaulted = true;
+    invalidateSetup(reason);
     if (!fault)
-        fault = reason + ' · Job interrupted. Buffered moves may still run.';
+        fault =
+            reason +
+            ' · Job interrupted. Buffered moves may still run. Disconnect and reconnect to recover.';
     render();
 });
 socket.on('error', (e) => {
+    invalidateSetup('Controller error. Home again.');
     let label = 'Controller error';
     if (Number.isInteger(e.lineNumber) && e.origin === file?.name) {
         // Sender indexes nonempty lines. Display the operator's source line.
         let index = -1;
-        const physical = file.text.split(/\r?\n/).findIndex(line => line.trim() && ++index === e.lineNumber);
+        const physical = file.text
+            .split(/\r?\n/)
+            .findIndex((line) => line.trim() && ++index === e.lineNumber);
         if (physical >= 0) label = 'Line ' + (physical + 1);
     }
-    fault = label + ': ' + e.line + ' · ' + e.description + ' · Buffered moves may still run.';
+    fault =
+        label +
+        ': ' +
+        e.line +
+        ' · ' +
+        e.description +
+        ' · Buffered moves may still run.';
     log(fault);
     $('error-detail').hidden = false;
     $('error-detail').textContent = label;
@@ -197,6 +318,7 @@ $('connect').onclick = () => {
                 return;
             }
             connected = true;
+            awaitingReset = jobFaulted = false;
             fault = '';
             sessionStorage.removeItem('astricut.active');
             sessionStorage.setItem('astricut.paired', '1');
@@ -216,7 +338,7 @@ $('file').onchange = async (e) => {
     try {
         const selected = { name: f.name, text: await f.text() };
         await saveProgram(selected);
-        file = selected;
+        setFile(selected);
         sessionStorage.removeItem('astricut.finished');
         draw();
     } catch (err) {
@@ -229,13 +351,20 @@ $('file').onchange = async (e) => {
 $('start').onclick = () => {
     if ($('start').disabled) return;
     sessionStorage.removeItem('astricut.finished');
+    pending = null;
+    const request = Symbol();
+    loadingJob = request;
+    render();
     cmd('gcode:load', { name: file.name }, file.text, {}, (err) => {
+        if (loadingJob !== request) return;
+        loadingJob = null;
+        render();
         if (err) {
             fault = String(err);
             render();
             return;
         }
-        cmd('gcode:start');
+        if (available()) cmd('gcode:start');
     });
 };
 $('hold').onclick = () => cmd('gcode:pause');
@@ -243,13 +372,177 @@ $('resume').onclick = () => cmd('gcode:resume');
 $('mdi').onsubmit = (e) => {
     e.preventDefault();
     if (!$('send').disabled && $('command').value.trim()) {
+        invalidateSetup('Manual command. Home before probing again.');
         cmd('gcode', $('command').value.trim());
         $('command').value = '';
     }
 };
-$('zero').onclick = () => {
-    if (!$('zero').disabled) cmd('gcode', 'G10 L20 P1 X0 Y0');
+function invalidateSetup(note) {
+    loadingJob = null;
+    clearTimeout(timer);
+    probe = pending = reference = null;
+    homing = homed = false;
+    $('armed').checked = false;
+    $('probe-note').textContent = note;
+}
+function probeReady(kind) {
+    const stroke = $('stroke').valueAsNumber,
+        plate = $('plate').valueAsNumber;
+    const p = status.mpos;
+    return (
+        available() &&
+        homed &&
+        !pending &&
+        $('armed').checked &&
+        !status.pinState?.P &&
+        modal.units === 'G21' &&
+        modal.distance === 'G90' &&
+        modal.spindle === 'M5' &&
+        Number.isFinite(Number(status.wco?.z)) &&
+        Number.isFinite(Number(status.wpos?.z)) &&
+        Number.isFinite(Number(p?.z)) &&
+        stroke >= 0.1 &&
+        stroke <= 10 &&
+        Number(p.z) - stroke >= -155 &&
+        (kind !== 'plate' || (plate >= 0 && plate <= 50)) &&
+        (kind !== 'change' ||
+            (reference &&
+                reference.wcs === modal.wcs &&
+                Math.hypot(
+                    Number(p.x) - reference.x,
+                    Number(p.y) - reference.y,
+                ) <= 0.1))
+    );
+}
+function canApply() {
+    return (
+        pending &&
+        available() &&
+        status.pinState?.P &&
+        Number(status.mpos?.z) <= pending.trip &&
+        modal.units === 'G21' &&
+        pending.wcs === modal.wcs &&
+        Math.abs(Number(status.mpos?.z) - pending.trip) < 1 &&
+        Math.hypot(
+            Number(status.mpos?.x) - pending.x,
+            Number(status.mpos?.y) - pending.y,
+        ) < 0.1 &&
+        Math.abs(Number(status.wco?.z) - pending.offset) < 0.001
+    );
+}
+$('apply').onclick = () => {
+    if (pending?.kind === 'reference' || !canApply()) return;
+    const work =
+        pending.kind === 'plate'
+            ? pending.plate + Number(status.mpos.z) - pending.trip
+            : Number(status.mpos.z) -
+              (reference.offset + pending.trip - reference.trip);
+    if (!Number.isFinite(work)) return;
+    cmd('gcode', 'G10 L20 P0 Z' + work.toFixed(3));
+    if (pending.kind === 'plate') reference = null;
+    pending = null;
+    $('probe-note').textContent = 'Work Z sent. Verify the DRO and retract.';
+    render();
 };
+$('stop').onclick = () => {
+    invalidateSetup('Stopped. Inspect the setup and home again.');
+    fault = 'Stopped · Re-home before continuing.';
+    waiting = false;
+    sessionStorage.removeItem('astricut.active');
+    awaitingReset = true;
+    cmd('reset');
+    render();
+};
+$('home').onclick = () => {
+    if (
+        $('home').disabled ||
+        !confirm('Home all axes? Confirm the travel area is clear.')
+    )
+        return;
+    invalidateSetup('Homing…');
+    homing = true;
+    cmd('homing');
+    render();
+    timer = setTimeout(() => $('stop').click(), 90000);
+};
+document.querySelectorAll('[data-zero]').forEach(
+    (button) =>
+        (button.onclick = () => {
+            if (!available()) return;
+            pending = null;
+            if (button.dataset.zero.includes('Z')) reference = null;
+            cmd(
+                'gcode',
+                'G10 L20 P0 ' +
+                    [...button.dataset.zero].map((a) => a + '0').join(' '),
+            );
+            render();
+        }),
+);
+$('wcs').onchange = () => {
+    if (available()) {
+        pending = reference = null;
+        cmd('gcode', $('wcs').value);
+        render();
+    }
+};
+document.querySelectorAll('[data-jog]').forEach(
+    (button) =>
+        (button.onclick = () => {
+            if (!available()) return;
+            pending = null;
+            const [axis, sign] = button.dataset.jog;
+            cmd(
+                'gcode',
+                '$J=G91 G21 ' +
+                    axis +
+                    (sign === '−' ? '-' : '') +
+                    $('step').value +
+                    ' F100',
+            );
+            render();
+        }),
+);
+document.querySelectorAll('[data-probe]').forEach(
+    (button) =>
+        (button.onclick = () => {
+            const kind = button.dataset.probe;
+            if (!probeReady(kind)) return;
+            if (kind === 'reference') reference = null;
+            const start = Number(status.mpos.z),
+                stroke = $('stroke').valueAsNumber;
+            probe = {
+                kind,
+                start,
+                stroke,
+                plate: $('plate').valueAsNumber,
+                x: Number(status.mpos.x),
+                y: Number(status.mpos.y),
+                wcs: modal.wcs,
+                offset: Number(status.wco.z),
+            };
+            $('armed').checked = false;
+            $('probe-note').textContent = 'Probing at 75 mm/min…';
+            cmd('gcode', [
+                'G21 G91 G38.2 Z-' + stroke.toFixed(3) + ' F75',
+                'G90',
+            ]);
+            timer = setTimeout(() => $('stop').click(), 20000);
+            render();
+        }),
+);
+for (const id of ['armed', 'stroke', 'plate']) $(id).oninput = render;
+document.querySelectorAll('[data-override]').forEach(
+    (el) =>
+        (el.onchange = () => {
+            if (!el.disabled) cmd(el.dataset.override, Number(el.value));
+        }),
+);
+socket.on('command:refused', (verb) => {
+    invalidateSetup('Command refused: ' + verb);
+    fault = 'Command refused: ' + verb;
+    render();
+});
 $('clear').onclick = () => {
     $('log').textContent = '';
 };
@@ -261,13 +554,12 @@ const arrows = {
 };
 window.addEventListener('keydown', (e) => {
     if (
+        !available() ||
+        pending ||
         !arrows[e.key] ||
         e.repeat ||
         jogging ||
-        !connected ||
-        running() ||
-        fault ||
-        e.target.tagName === 'INPUT'
+        ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)
     )
         return;
     e.preventDefault();
@@ -286,7 +578,7 @@ window.addEventListener('keyup', (e) => {
 window.addEventListener('blur', cancel);
 loadProgram()
     .then((stored) => {
-        file = stored;
+        setFile(stored);
         draw();
     })
     .catch((err) => log('Could not restore the program: ' + err.message))

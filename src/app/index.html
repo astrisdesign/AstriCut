@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>AstriCut</title>
-    <link rel="stylesheet" href="./bench/operator.css" />
+    <link rel="stylesheet" href="./bench/operator.css">
   </head>
   <body>
     <header>
@@ -16,7 +16,8 @@
       <strong id="machine">Disconnected</strong><span id="units">mm</span
       ><span class="sim">SIMULATED</span
       ><button id="hold" disabled>Hold · controlled deceleration</button
-      ><button id="resume" disabled>Resume</button>
+      ><button id="resume" disabled>Resume</button
+      ><button id="stop" disabled>Stop / reset</button>
     </section>
     <main>
       <article>
@@ -28,12 +29,27 @@
               id="file"
               disabled
               accept=".nc,.gcode,.tap,.cnc,.gc,.txt"
-          /></label>
+            ></label
+          >
         </h2>
+        <div class="camera">
+          <strong>XYZ view</strong><button data-view="Iso">Iso</button
+          ><button data-view="Top">Top</button
+          ><button data-view="Front">Front</button
+          ><button data-view="Right">Right</button
+          ><button data-view="Fit">Fit</button>
+        </div>
         <div id="canvas">
           <small id="bounds"></small
-          ><svg id="preview" aria-label="XY linear toolpath preview"></svg>
+          ><canvas
+            id="preview"
+            aria-label="XYZ toolpath. Drag to orbit, shift-drag to pan, scroll to zoom."
+          ></canvas>
           <p id="empty">Load a file to preview it</p>
+        </div>
+        <div class="legend">
+          <b>━ Cut</b>　┄ Rapid　 ·　 Drag to orbit · Shift-drag to pan · Scroll
+          to zoom
         </div>
         <footer>
           <span id="name">No file loaded</span
@@ -57,11 +73,122 @@
           </div>
         </section>
         <section>
-          <h2>Machine position</h2>
+          <h2>Coordinates <button id="home" disabled>Home machine</button></h2>
           <div class="pad">
-            <code id="position">X — Y — Z —</code
-            ><button id="zero" disabled>Zero work X/Y</button>
+            <code id="position">Machine　X — Y — Z —</code
+            ><code id="workpos">Work　X — Y — Z —</code>
           </div>
+          <div class="row">
+            <strong>Zero work</strong><button data-zero="X">X</button
+            ><button data-zero="Y">Y</button><button data-zero="Z">Z</button
+            ><button id="zero" data-zero="XY">XY</button
+            ><button data-zero="XYZ">XYZ</button>
+          </div>
+          <div class="row">
+            <label
+              >Workspace
+              <select id="wcs">
+                <option>G54</option>
+                <option>G55</option>
+                <option>G56</option>
+                <option>G57</option>
+                <option>G58</option>
+                <option>G59</option>
+              </select></label
+            >
+          </div>
+        </section>
+        <section>
+          <h2>
+            Jog
+            <label
+              ><select id="step" aria-label="Jog increment">
+                <option>0.1</option>
+                <option selected>1</option>
+                <option>10</option>
+              </select>
+              mm</label
+            >
+          </h2>
+          <div class="row">
+            <button data-jog="X−">X−</button><button data-jog="X+">X+</button
+            ><button data-jog="Y−">Y−</button><button data-jog="Y+">Y+</button
+            ><button data-jog="Z−">Z−</button><button data-jog="Z+">Z+</button>
+          </div>
+        </section>
+        <section>
+          <details>
+            <summary>Probe &amp; tool change</summary>
+            <div class="pad">
+              <small
+                >Home first. Switch the VFD off and jog over the plate or fixed
+                sensor, within the selected stroke. Use the same sensor position
+                for both tools.</small
+              >
+              <label
+                >Stroke (mm)
+                <input
+                  id="stroke"
+                  type="number"
+                  min="0.1"
+                  max="10"
+                  step="0.1"
+                  value="3"
+                ></label
+              >
+              <label
+                >Plate thickness (mm)
+                <input
+                  id="plate"
+                  type="number"
+                  min="0"
+                  max="50"
+                  step="0.01"
+                ></label
+              >
+              <label
+                ><input id="armed" type="checkbox">
+                VFD off, aligned, probe circuit checked</label
+              >
+              <div class="row">
+                <button data-probe="plate">Touch plate</button
+                ><button data-probe="reference">Measure reference</button
+                ><button data-probe="change">Measure new tool</button>
+              </div>
+              <small id="probe-note">No reference measured.</small
+              ><button id="apply">Apply work Z</button>
+            </div>
+          </details>
+        </section>
+        <section>
+          <details>
+            <summary>Job overrides</summary>
+            <div class="row">
+              <label
+                >Feed
+                <select data-override="feedOverride">
+                  <option value="50">50%</option>
+                  <option value="75">75%</option>
+                  <option selected value="100">100%</option>
+                  <option value="110">110%</option>
+                </select></label
+              ><label
+                >Rapid
+                <select data-override="rapidOverride">
+                  <option value="25">25%</option>
+                  <option value="50">50%</option>
+                  <option selected value="100">100%</option>
+                </select></label
+              ><label
+                >Spindle
+                <select data-override="spindleOverride">
+                  <option value="75">75%</option>
+                  <option selected value="100">100%</option>
+                  <option value="110">110%</option>
+                </select></label
+              >
+            </div>
+          </details>
         </section>
         <section class="console">
           <h2>Controller traffic <button id="clear">Clear</button></h2>
@@ -74,7 +201,7 @@
               aria-label="Manual command"
               placeholder="MDI command"
               disabled
-            /><button id="send" disabled>Send</button>
+            ><button id="send" disabled>Send</button>
           </form>
         </section>
       </aside>
