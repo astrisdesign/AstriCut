@@ -11,8 +11,12 @@ $info = Get-Content "$dir/build-info.json" | ConvertFrom-Json
 if ($info.sha -ne (git rev-parse HEAD)) { throw 'Embedded revision mismatch' }
 $exe = Join-Path $dir 'AstriCut.exe'
 $principal = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-icacls $dir /deny "${principal}:(OI)(CI)(WD,AD,WEA,WA,DC,D)" | Out-Null
+icacls $dir /inheritance:r /grant:r "${principal}:(OI)(CI)RX" "*S-1-1-0:(OI)(CI)RX" "*S-1-5-18:(OI)(CI)F" | Out-Null
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
+try {
+  [IO.File]::WriteAllText((Join-Path $dir 'write-probe'), 'probe')
+  throw 'Extracted directory allowed a write'
+} catch [UnauthorizedAccessException] {}
 # The test driver retains its absolute Node path. The application receives no developer tool paths.
 $env:ASTRICUT_RUNTIME_PATH = "$env:SystemRoot\System32;$env:SystemRoot"
 $env:NODE_PATH = ''
