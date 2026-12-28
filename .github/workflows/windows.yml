@@ -4,6 +4,7 @@ on:
     types: [opened, reopened, synchronize]
   push:
     branches: [main]
+    tags: ['v*']
 permissions:
   contents: read
 jobs:
@@ -16,6 +17,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24.21.0
+      - name: Check tagged version against both manifests
+        if: github.ref_type == 'tag'
+        run: node -e "const assert = require('node:assert/strict'); for (const file of ['./package.json', './src/package.json']) assert.equal('v' + require(file).version, process.env.GITHUB_REF_NAME)"
       - run: npm install --global yarn@1.22.22 --force
       - run: yarn install --frozen-lockfile
         env:
@@ -24,15 +28,10 @@ jobs:
       - run: git diff --exit-code -- package.json yarn.lock bench/package.json bench/package-lock.json
       - run: npm run build
       - run: yarn electron-builder --config bench/windows-builder.cjs --win dir --x64 --publish never
-        env:
-          CSC_LINK: ${{ github.event_name == 'push' && secrets.WINDOWS_CERTIFICATE || '' }}
-          CSC_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
       - shell: pwsh
         run: |
           $sha = git rev-parse HEAD
-          $signature = Get-AuthenticodeSignature desktop-dist/win-unpacked/AstriCut.exe
-          @{ sha=$sha; source="https://github.com/$env:GITHUB_REPOSITORY/tree/$sha"; node=(node -v); yarn=(yarn -v); electron='38.8.6'; builder='26.16.1'; image=$env:ImageVersion; signature=[string]$signature.Status; locks=@(Get-FileHash yarn.lock,bench/package-lock.json | Select-Object Path,Hash) } |
-            ConvertTo-Json -Depth 5 | Set-Content desktop-dist/win-unpacked/build-info.json
+          @{ sha=$sha } | ConvertTo-Json | Set-Content desktop-dist/win-unpacked/build-info.json
           Compress-Archive desktop-dist/win-unpacked/* AstriCut-x64.zip
           (Get-FileHash AstriCut-x64.zip).Hash | Set-Content AstriCut-x64.sha256
           git rev-parse HEAD | Set-Content commit.txt
