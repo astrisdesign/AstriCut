@@ -259,8 +259,7 @@ let file, program = inspectProgram('');
 function setFile(selected) {
     file = selected;
     program = inspectProgram(file?.text || '');
-    const warnings = [...program.warnings];
-    if (program.spindle) warnings.push('Verify the VFD switch is on before Start.');
+    const warnings = program.warnings;
     $('program-warnings').textContent = warnings.join(' ');
     $('program-warnings').hidden = !warnings.length;
 }
