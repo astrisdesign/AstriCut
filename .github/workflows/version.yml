@@ -14,6 +14,7 @@ jobs:
     permissions:
       contents: write
       actions: read
+      pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
@@ -54,6 +55,13 @@ jobs:
           cmp candidate/AstriCut-x64.zip draft/AstriCut-x64.zip
           cmp candidate/windows-package.json draft/windows-package.json
           node bench/qualify-release.mjs draft "$sha" "$TAG" draft
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: downloaded-draft
+          path: |
+            draft/AstriCut-x64.zip
+            draft/AstriCut-x64.sha256
+            draft/commit.txt
   qualify-draft:
     needs: stage
     timeout-minutes: 30
@@ -64,10 +72,10 @@ jobs:
         with:
           node-version: 24.21.0
       - run: npm --prefix bench ci
-      - run: gh release download $env:TAG --dir candidate
-        env:
-          TAG: ${{ github.ref_name }}
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: downloaded-draft
+          path: candidate
       - run: ./bench/test-windows-zip.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
