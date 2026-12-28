@@ -29,7 +29,7 @@ $env:NODE_PATH = ''
 $env:ASTRICUT_EVIDENCE = (New-Item -ItemType Directory windows-evidence).FullName
 $nonLoopback = @('0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
 New-NetFirewallRule -DisplayName 'AstriCut offline test' -Direction Outbound -Program $exe -RemoteAddress $nonLoopback -Action Block | Out-Null
-# This dedicated runner isolates the archive test from unrelated desktop processes.
+# Capture the whole runner so a short-lived child can be attributed after it exits.
 $eventId = 'AstriCut process starts'
 Register-CimIndicationEvent -Query 'SELECT * FROM Win32_ProcessStartTrace' -SourceIdentifier $eventId | Out-Null
 node bench/windows-lifecycle.mjs $exe
@@ -58,12 +58,24 @@ foreach ($resource in @('resources/app/node_modules/usb/prebuilds/win32-x64/node
 }
 $starts = @(Get-Event -SourceIdentifier $eventId -ErrorAction SilentlyContinue | ForEach-Object {
   $process = $_.SourceEventArgs.NewEvent
-  [PSCustomObject]@{ name=$process.ProcessName; pid=$process.ProcessID; parent=$process.ParentProcessID }
+  [PSCustomObject]@{ name=$process.ProcessName; pid=[int]$process.ProcessID; parent=[int]$process.ParentProcessID; time=[uint64]$process.TIME_CREATED }
 })
 Unregister-Event -SourceIdentifier $eventId
 if (-not ($starts | Where-Object name -eq 'AstriCut.exe')) { throw 'Process capture missed the tested application' }
 $starts | ConvertTo-Json | Set-Content (Join-Path $env:ASTRICUT_EVIDENCE 'processes.json')
-if ($starts | Where-Object name -in @('wsl.exe','wslhost.exe','wslrelay.exe')) { throw 'WSL started during package qualification' }
+$testProcesses = @{ ([int]$PID) = 'qualification' }
+$verifiedApp = $false
+foreach ($start in ($starts | Sort-Object time)) {
+  # A fresh start can reuse the PID of a process that already exited.
+  $parentPath = $testProcesses[$start.parent]
+  $testProcesses.Remove($start.pid)
+  if (-not $parentPath) { continue }
+  $chain = "$parentPath > $($start.name)"
+  $testProcesses[$start.pid] = $chain
+  if ($start.name -eq 'AstriCut.exe') { $verifiedApp = $true }
+  if ($start.name -in @('wsl.exe','wslhost.exe','wslrelay.exe')) { throw "Test process invoked WSL: $chain" }
+}
+if (-not $verifiedApp) { throw 'Missing process ancestry for the tested executable' }
 @{ sha=(git rev-parse HEAD); signature=$info.signature; digest=$digest.ToLowerInvariant(); rounds=2; cases=16; image=$env:ImageVersion; run=$env:GITHUB_RUN_ID } |
   ConvertTo-Json | Set-Content windows-package.json
 Write-Output "Validated $digest"
