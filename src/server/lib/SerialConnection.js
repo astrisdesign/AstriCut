@@ -51,6 +51,10 @@ const toIdent = (options) => {
     return JSON.stringify({ type: 'serial', path: path });
 };
 
+// A realtime command such as jog cancel (0x85) is one raw byte. As UTF-8 it
+// would go out as two.
+export const encode = (data) => Buffer.from(data, /^[\x80-\xff]$/.test(data) ? 'latin1' : 'utf8');
+
 class SerialConnection extends EventEmitter {
     type = 'serial';
 
@@ -308,7 +312,7 @@ class SerialConnection extends EventEmitter {
 
         data = this.writeFilter(data, context);
         trace('>', this.settings.path, data);
-        this.port.write(Buffer.from(data));
+        this.port.write(encode(data));
     }
 
     writeImmediate(data) {
@@ -320,7 +324,7 @@ class SerialConnection extends EventEmitter {
         }
 
         trace('>', this.settings.path, data);
-        this.port.write(data);
+        this.port.write(encode(data));
     }
 
     setWriteFilter(writeFilter) {

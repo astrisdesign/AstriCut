@@ -632,6 +632,8 @@ socket.on('serialport:read', (line) => {
     }
     if (/^Grbl /i.test(line) && !fault && (homed || probe || pending))
         fault = 'Controller reset. Inspect and home again.';
+    // The server repeats its power-up lock note if a report from before $H still reads Alarm.
+    if (homing && /^ALARM:Homing/i.test(line)) return;
     if (/^(Grbl |ALARM:)/i.test(line)) referenced = false;
     if (/^(Grbl |ALARM:|error:)/i.test(line))
         invalidateSetup('Controller reset or fault. Home again.');

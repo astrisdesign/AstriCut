@@ -106,7 +106,9 @@ try {
         while (queue.length) await runCase(...queue.shift(), slot);
     }));
     async function runCase(round, name, slot) {
-        const port = 5176 + slot * 10, simPort = 9236 + slot;
+        // Packaged workers leave the default ports to an AstriCut that is already open.
+        const offset = exe ? slot + 1 : 0;
+        const port = 5176 + offset * 10, simPort = 9236 + offset;
         const url = 'http://127.0.0.1:' + port;
         const apiUrl = exe ? url : 'http://127.0.0.1:8106';
         {
