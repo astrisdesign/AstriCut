@@ -10,6 +10,7 @@ export async function setupCase(page, sim, sensor) {
                     document.getElementById(id).textContent.includes(text),
                 [id, text],
             );
+            await sim.refresh?.();
         } catch {
             throw Error(
                 id +
@@ -154,8 +155,7 @@ export async function setupCase(page, sim, sensor) {
     // Tool offset D = work Z zero − BitSetter trip, both machine Z.
     // The tip lands on the work plane when work zero − trip stays D, so with
     // the simulated sensor that invariant is the physical plane.
-    const offsets = sim.trace.offsets;
-    const zero = () => offsets[0].Z;
+    const zero = () => sim.trace.offsets[0].Z;
     const writes = () => sim.trace.lines.filter((l) => l.startsWith('G10'));
     const border = async () =>
         (await page.locator('#offset-field').getAttribute('class'))
@@ -178,9 +178,9 @@ export async function setupCase(page, sim, sensor) {
         );
     };
     const untouched = JSON.stringify([
-        offsets[0].X,
-        offsets[0].Y,
-        offsets.slice(1),
+        sim.trace.offsets[0].X,
+        sim.trace.offsets[0].Y,
+        sim.trace.offsets.slice(1),
     ]);
     assert.equal(await page.locator('#armed').count(), 0);
     assert(await page.locator('[data-probe=update]').isDisabled());
@@ -322,12 +322,13 @@ export async function setupCase(page, sim, sensor) {
     sensor.slowTrip = -160;
     await measure('update');
     await waitText('machine', 'Fault');
+    await waitText('job', 'Probe fail');
     await page.waitForTimeout(300);
     assert.equal(writes().length, count);
     assert.equal(zero(), before);
     assert.equal(await offset(), '1.250');
     assert.equal(
-        JSON.stringify([offsets[0].X, offsets[0].Y, offsets.slice(1)]),
+        JSON.stringify([sim.trace.offsets[0].X, sim.trace.offsets[0].Y, sim.trace.offsets.slice(1)]),
         untouched,
     );
     delete sensor.slowTrip;
@@ -338,6 +339,7 @@ export async function setupCase(page, sim, sensor) {
     const beforeMiss = sim.trace.lines.length;
     await measure('update');
     await waitText('machine', 'Fault');
+    await waitText('job', 'Probe fail');
     assert(sim.trace.lines.slice(beforeMiss).some((line) => line.includes('F800')));
     assert(!sim.trace.lines.slice(beforeMiss).some((line) => line.includes('F200')));
     assert.equal(writes().length, count);

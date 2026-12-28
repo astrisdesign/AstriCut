@@ -1,0 +1,86 @@
+name: Windows portable
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+  push:
+    branches: [main]
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.21.0
+      - name: Check tagged version against both manifests
+        if: github.ref_type == 'tag'
+        run: node -e "const assert = require('node:assert/strict'); for (const file of ['./package.json', './src/package.json']) assert.equal('v' + require(file).version, process.env.GITHUB_REF_NAME)"
+      - run: npm install --global yarn@1.22.22 --force
+      - run: yarn install --frozen-lockfile
+        env:
+          CYPRESS_INSTALL_BINARY: '0'
+      - run: npm --prefix bench ci
+      - run: git diff --exit-code -- package.json yarn.lock bench/package.json bench/package-lock.json
+      - run: npm run build
+      - run: yarn electron-builder --config bench/windows-builder.cjs --win dir --x64 --publish never
+      - shell: pwsh
+        run: |
+          $sha = git rev-parse HEAD
+          @{ sha=$sha } | ConvertTo-Json | Set-Content desktop-dist/win-unpacked/build-info.json
+          Compress-Archive desktop-dist/win-unpacked/* AstriCut-x64.zip
+          (Get-FileHash AstriCut-x64.zip).Hash | Set-Content AstriCut-x64.sha256
+          git rev-parse HEAD | Set-Content commit.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-candidate
+          path: |
+            AstriCut-x64.zip
+            AstriCut-x64.sha256
+            commit.txt
+  extracted:
+    needs: package
+    timeout-minutes: 30
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.21.0
+      - run: npm --prefix bench ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: windows-candidate
+          path: candidate
+      - run: ./bench/test-windows-zip.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: windows-package-report
+          path: |
+            windows-package.json
+            windows-cases.jsonl
+            windows-smoke.jsonl
+            windows-evidence/
+  source:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.21.0
+      - run: npm install --global yarn@1.22.22 --force
+      - run: CYPRESS_INSTALL_BINARY=0 yarn install --frozen-lockfile
+      - run: npm --prefix bench ci
+      - run: bench/node_modules/.bin/playwright-core install --with-deps chromium
+      - run: npm run build
+      - run: node --test bench/program-checks.test.mjs && yarn test --runInBand
+      - run: node bench/acceptance.mjs

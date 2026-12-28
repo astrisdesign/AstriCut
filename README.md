@@ -1,6 +1,6 @@
 # AstriCut
 
-Gcode sender for CNC machinery. This version runs a Grbl 1.1 simulator bench on Windows with WSL. The Windows Electron window uses gSender v1.6.6’s controller, TCP transport, character-counting sender and visualization worker. The operator view displays XYZ toolpath segments with an interactive orthographic camera. The server accepts only the loopback simulator at 127.0.0.1:9236.
+Gcode sender for CNC machinery. The portable Windows x64 application runs its own Grbl 1.1 simulator. The development launcher uses WSL. The Windows Electron window uses gSender v1.6.6’s controller, TCP transport, character-counting sender and visualization worker. The operator view displays XYZ toolpath segments with an interactive orthographic camera. The server accepts only the loopback simulator at 127.0.0.1:9236.
 
 ## Launch and edit
 
@@ -81,3 +81,21 @@ Open `fixtures/terraces.nc` for a nonplanar preview. Drag to orbit, Shift-drag t
 The file row lists the tool numbers found in executable T words. AstriCut warns if motion follows M3/M4 before five seconds of dwell, or if the final positioning block uses G28. For spindle jobs, Start checks for at least 15.24 mm (0.6 in) of work Z and the work system selected by the file at spindle start. Verify the physical VFD is switched on before starting a cut. The simulator cannot sense its switch.
 
 On ASTE-CN-0001, plugging in the USB cable or opening the serial port with DTR has spun the spindle. Switch off the VFD before either action. Before returning to Carbide Motion, inspect the controller offsets with `$#` and verify G54 is 0,0,0. Carbide Motion's BitSetter moves assume that offset.
+
+## Portable Windows candidate
+
+The Windows portable workflow builds the x64 Electron directory on Windows Server 2025. Download the complete `windows-candidate` artifact from the run for the desired commit. Compare `Get-FileHash AstriCut-x64.zip` with `AstriCut-x64.sha256`, extract the whole ZIP, then open `AstriCut.exe`. Keep the executable beside its resources and DLLs. Quit before relaunching. The desktop profile is under `%APPDATA%\AstriCut Desktop`. The bundled controller accepts only the local simulator.
+
+To reproduce the build in a fresh Windows x64 checkout, use Node 24.21.0 and Yarn 1.22.22. Run these commands in PowerShell:
+
+```powershell
+$env:CYPRESS_INSTALL_BINARY = '0'
+yarn install --frozen-lockfile
+npm --prefix bench ci
+npm run build
+yarn electron-builder --config bench/windows-builder.cjs --win dir --x64 --publish never
+```
+
+The CI workflow archives the entire `desktop-dist/win-unpacked` directory. Its separate qualification job records the loaded bindings, owning process, listener addresses, simulator traffic and ZIP digest. `fixtures/reference-stream.nc` contains the 666 program bytes captured from gSender 1.6.6 by `bench/reference.mjs --installed`, excluding its periodic status and parser-state requests.
+
+Every pull request update, push to main and version tag (`v*`) runs the Windows build and extracted-package tests. For a version tag, both package manifests must match the tagged version. Download the tested ZIP from that run.

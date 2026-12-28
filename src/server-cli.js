@@ -127,19 +127,15 @@ program
         false,
     );
 
-// Commander assumes that the first two values in argv are 'node' and appname, and then followed by the args.
-// This is not the case when running from a packaged Electron app. Here you have the first value appname and then args.
-const normalizedArgv =
-    ('' + process.argv[0]).indexOf(pkg.name) >= 0
-        ? ['node', pkg.name, ...process.argv.slice(1)]
-        : process.argv;
-if (normalizedArgv.length > 1) {
-    program.parse(normalizedArgv);
+function parseOptions(argv) {
+    const normalized = argv[0].includes(pkg.name)
+        ? ['node', pkg.name, ...argv.slice(1)]
+        : argv;
+    program.parse(normalized);
+    return program.opts();
 }
 
-const options = program.opts();
-
-module.exports = () =>
+module.exports = (options = parseOptions(process.argv)) =>
     new Promise((resolve, reject) => {
         let kiosk = !!options.kiosk;
 
