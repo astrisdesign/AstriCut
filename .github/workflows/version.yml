@@ -33,7 +33,7 @@ jobs:
             if gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$pr/reviews" --jq '.[] | select(.state == "APPROVED") | .id' | grep -q .; then reviewed=true; fi
           done
           test "$reviewed" = true
-          run=$(gh run list --workflow windows.yml --event push --branch main --commit "$sha" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          run=$(gh run list --workflow windows.yml --event push --branch main --commit "$sha" --limit 1 --json databaseId,conclusion --jq '.[0] | select(.conclusion == "success") | .databaseId')
           test -n "$run"
           gh run download "$run" -n windows-candidate -D candidate
           gh run download "$run" -n windows-package-report -D candidate
@@ -46,7 +46,7 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             flags=(--draft --verify-tag)
             [[ "$TAG" != *-* ]] || flags+=(--prerelease)
-            gh release create "$TAG" "${flags[@]}" candidate/* --title "AstriCut $TAG" --notes "Simulator only. Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$sha"
+            gh release create "$TAG" "${flags[@]}" candidate/AstriCut-x64.zip candidate/AstriCut-x64.sha256 candidate/commit.txt candidate/windows-package.json candidate/windows-smoke.jsonl candidate/windows-cases.jsonl --title "AstriCut $TAG" --notes "Simulator only. Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$sha"
           fi
           test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
           mkdir draft
@@ -56,6 +56,7 @@ jobs:
           node bench/qualify-release.mjs draft "$sha" "$TAG" draft
   qualify-draft:
     needs: stage
+    timeout-minutes: 30
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

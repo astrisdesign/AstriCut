@@ -2,7 +2,7 @@ import { io } from 'socket.io-client';
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -397,6 +397,10 @@ try {
                     assert(start >= 0, 'First reference move missing');
                     const job = stream.slice(start).replace(/^\$G\n/gm, '');
                     assert.equal(job, reference);
+                    if (packaged && process.env.ASTRICUT_EVIDENCE) {
+                        await writeFile(path.join(process.env.ASTRICUT_EVIDENCE, 'wire-' + round + '.bin'),
+                            Buffer.from(sim.trace.bytes));
+                    }
                 }
                 assert.deepEqual(errors, []);
                 results.push([round, name, 'PASS']);

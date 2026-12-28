@@ -16,6 +16,7 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 # The test driver retains its absolute Node path. The application receives no developer tool paths.
 $env:ASTRICUT_RUNTIME_PATH = "$env:SystemRoot\System32;$env:SystemRoot"
 $env:NODE_PATH = ''
+$env:ASTRICUT_EVIDENCE = (New-Item -ItemType Directory windows-evidence).FullName
 $nonLoopback = @('0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
 New-NetFirewallRule -DisplayName 'AstriCut offline test' -Direction Outbound -Program $exe -RemoteAddress $nonLoopback -Action Block | Out-Null
 node bench/windows-lifecycle.mjs $exe
@@ -31,8 +32,14 @@ foreach ($resource in @('resources/app/node_modules/usb/prebuilds/win32-x64/node
   tar -xf $zip -C $broken
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
   Remove-Item (Join-Path $broken $resource) -ErrorAction Stop
-  node bench/windows-smoke.mjs (Join-Path $broken 'AstriCut.exe') (Get-Content package.json | ConvertFrom-Json).version
+  $failureLog = Join-Path $env:ASTRICUT_EVIDENCE ("missing-" + (Split-Path $resource -Leaf) + ".log")
+  node bench/windows-smoke.mjs (Join-Path $broken 'AstriCut.exe') (Get-Content package.json | ConvertFrom-Json).version *> $failureLog
   if ($LASTEXITCODE -eq 0) { throw "Missing resource passed: $resource" }
+  $expected = if ($resource.EndsWith('.node')) { 'No native build|usb_bindings|usb[/\\]prebuilds|node.napi.node' } else { '/visualize.js' }
+  if (-not (Select-String -Path $failureLog -Pattern $expected -Quiet)) {
+    Get-Content $failureLog
+    throw "Negative control failed for an unrelated reason: $resource"
+  }
   $global:LASTEXITCODE = 0
   Remove-Item -Recurse -Force $broken
 }

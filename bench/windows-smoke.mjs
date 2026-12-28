@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath } from 'node:fs/promises';
+import { copyFile, mkdtemp, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -18,7 +18,8 @@ for (let round = 1; round <= 2; round++) {
         ...process.env, PATH: process.env.ASTRICUT_RUNTIME_PATH || process.env.PATH, ASTRICUT_TEST_PROFILE: profile, USERPROFILE: profile, HOME: profile,
     } });
     try {
-        const window = await app.firstWindow();
+        const window = await app.firstWindow({ timeout: 20000 });
+        window.setDefaultTimeout(15000);
         await window.waitForURL('http://127.0.0.1:5176/');
         const evidence = await app.evaluate(({ app }) => {
             const load = process.getBuiltinModule('module').createRequire(process.getBuiltinModule('path').join(app.getAppPath(), 'window.cjs'));
@@ -71,4 +72,8 @@ for (let round = 1; round <= 2; round++) {
         await app.close();
     }
     assert.deepEqual(listeners(), []);
+    if (process.env.ASTRICUT_EVIDENCE) {
+        await copyFile(path.join(profile, 'logs', 'server.log'),
+            path.join(process.env.ASTRICUT_EVIDENCE, 'server-' + round + '.log'));
+    }
 }
