@@ -1,6 +1,6 @@
 # AstriCut
 
-Gcode sender for CNC machinery. This version runs a Grbl 1.1 simulator bench on Windows with WSL. The Windows Electron window uses gSender v1.6.6’s controller, TCP transport, character-counting sender and visualization worker. The operator view displays XYZ toolpath segments with an interactive orthographic camera. The server accepts only the loopback simulator at 127.0.0.1:9236.
+Gcode sender for CNC machinery. The portable Windows x64 application runs its own Grbl 1.1 simulator. The development launcher uses WSL. The Windows Electron window uses gSender v1.6.6’s controller, TCP transport, character-counting sender and visualization worker. The operator view displays XYZ toolpath segments with an interactive orthographic camera. The server accepts only the loopback simulator at 127.0.0.1:9236.
 
 ## Launch and edit
 
@@ -86,6 +86,18 @@ On ASTE-CN-0001, plugging in the USB cable or opening the serial port with DTR h
 
 The Windows portable workflow builds the x64 Electron directory on Windows Server 2025. Download the complete `windows-candidate` artifact from the run for the desired commit. Compare `Get-FileHash AstriCut-x64.zip` with `AstriCut-x64.sha256`, extract the whole ZIP, then open `AstriCut.exe`. Keep the executable beside its resources and DLLs. Quit before relaunching. The desktop profile is under `%APPDATA%\AstriCut Desktop`. The bundled controller accepts only the local simulator.
 
-For releases, configure the Windows signing certificate and password as repository secrets. Require the package, extracted and source checks on main, protect version tags, and restrict approval of the windows-releases environment. Match the version in both manifests and the tag, including any prerelease suffix. The version workflow retrieves the successful main build for that commit and stages the signed ZIP and qualification evidence in a draft.
+To reproduce the build in a fresh Windows x64 checkout, use Node 24.21.0 and Yarn 1.22.22. Run these commands in PowerShell:
+
+```powershell
+$env:CYPRESS_INSTALL_BINARY = '0'
+yarn install --frozen-lockfile
+npm --prefix bench ci
+npm run build
+yarn electron-builder --config bench/windows-builder.cjs --win dir --x64 --publish never
+```
+
+The CI workflow archives the entire `desktop-dist/win-unpacked` directory. Its separate qualification job records the loaded bindings, owning process, listener addresses, simulator traffic and ZIP digest. `fixtures/reference-stream.nc` contains the 666 program bytes captured from gSender 1.6.6 by `bench/reference.mjs --installed`, excluding its periodic status and parser-state requests.
+
+For releases, configure the Windows signing certificate and password in the `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` repository secrets. Require the package, extracted and source checks on main, protect version tags, and restrict approval of the windows-releases environment. Match the version in both manifests and the tag, including any prerelease suffix. The version workflow retrieves the successful main build for that commit and stages the signed ZIP and qualification evidence in a draft.
 
 On a restored Windows 11 x64 guest, disable WSL and external networking. Use a standard account without developer tools. Transfer the draft ZIP, checksum and reference fixture. Verify the digest, extract under a fresh path with spaces, launch from Explorer, import the fixture, verify its preview and run to Idle. Change a setting, quit, check both ports are free, relaunch and check persistence. When a prior profile is available, test upgrade and rollback against a copy. Record the OS build, tag, commit, digest, operator, prior-profile result and test evidence. Attach the report as `windows11-qualification.json` using the fields checked by `bench/qualify-release.mjs`. Run Qualify version manually on the same protected tag for publication. A changed ZIP requires fresh qualification.
