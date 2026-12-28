@@ -68,8 +68,9 @@ export async function displayUnitsCase(page, sim) {
         document.querySelector('#bounds').textContent.includes('1.0000 × 0.5000'));
     await click('[data-jog="X−"]');
     await page.waitForFunction(() => document.querySelector('#log').textContent.includes('$J='));
-    assert(sim.trace.lines.some(line => /^\$J=G91 G21 X-1(?:\.0+)? /.test(line)));
     await page.waitForFunction(() => document.querySelector('#wx').textContent === '-0.09843');
+    await sim.refresh?.();
+    assert(sim.trace.lines.some(line => /^\$J=G91 G21 X-1(?:\.0+)? /.test(line)));
     await toggle();
     assert.equal(await text('wx'), '-2.500');
     await click('[data-jog="X−"]');

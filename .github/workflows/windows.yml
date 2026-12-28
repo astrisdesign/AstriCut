@@ -58,45 +58,14 @@ jobs:
         with:
           name: windows-candidate
           path: candidate
-      - shell: pwsh
-        run: |
-          $zip = 'candidate/AstriCut-x64.zip'
-          $digest = (Get-FileHash $zip).Hash
-          if ($digest -ne (Get-Content candidate/AstriCut-x64.sha256)) { throw 'Candidate checksum mismatch' }
-          if ((git rev-parse HEAD) -ne (Get-Content candidate/commit.txt)) { throw 'Candidate revision mismatch' }
-          $dir = Join-Path $env:RUNNER_TEMP 'AstriCut extracted'
-          New-Item -ItemType Directory $dir | Out-Null
-          tar -xf $zip -C $dir
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $info = Get-Content "$dir/build-info.json" | ConvertFrom-Json
-          if ($info.sha -ne (git rev-parse HEAD)) { throw 'Embedded revision mismatch' }
-          $exe = Join-Path $dir 'AstriCut.exe'
-          New-NetFirewallRule -DisplayName 'AstriCut offline test' -Direction Outbound -Program $exe -RemoteAddress Internet -Action Block
-          node bench/windows-lifecycle.mjs $exe
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node bench/windows-smoke.mjs $exe (Get-Content package.json | ConvertFrom-Json).version
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:ASTRICUT_PACKAGE_EXE = $exe
-          node bench/acceptance.mjs
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($resource in @('resources/app/node_modules/usb/prebuilds/win32-x64/node.napi.node', 'resources/app/renderer/visualize.js')) {
-            $broken = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString())
-            New-Item -ItemType Directory $broken | Out-Null
-            tar -xf $zip -C $broken
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            Remove-Item (Join-Path $broken $resource) -ErrorAction Stop
-            node bench/windows-smoke.mjs (Join-Path $broken 'AstriCut.exe') (Get-Content package.json | ConvertFrom-Json).version
-            if ($LASTEXITCODE -eq 0) { throw "Missing resource passed: $resource" }
-            $global:LASTEXITCODE = 0
-            Remove-Item -Recurse -Force $broken
-          }
-          @{ sha=(git rev-parse HEAD); signature=$info.signature; digest=$digest.ToLowerInvariant(); rounds=2; cases=16; image=$env:ImageVersion; run=$env:GITHUB_RUN_ID } |
-            ConvertTo-Json | Set-Content windows-package.json
-          Write-Output "Validated $digest"
+      - run: ./bench/test-windows-zip.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: windows-package-report
-          path: windows-package.json
+          path: |
+            windows-package.json
+            windows-cases.jsonl
+            windows-smoke.jsonl
   source:
     runs-on: ubuntu-24.04
     steps:

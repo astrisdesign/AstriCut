@@ -23,6 +23,7 @@ if (phase === 'publish') {
     for (const key of ['standardUser', 'wslDisabled', 'noDevTools', 'offline', 'explorerLaunch',
         'fixturePassed', 'settingsPersisted', 'portsReleased']) assert.equal(clean[key], true, key);
     assert.match(clean.osBuild, /^Windows 11 .*x64/i);
-    assert.ok(clean.operator && clean.evidence && clean.priorProfile);
+    assert.ok(clean.operator && clean.evidence);
+    assert.ok(['unavailable', 'upgrade and rollback passed'].includes(clean.priorProfile));
 }
 console.log(digest);

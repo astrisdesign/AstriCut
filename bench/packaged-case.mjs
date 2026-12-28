@@ -29,6 +29,7 @@ export async function packagedCase(executablePath, options) {
     async function refresh() {
         sim.trace = await app.evaluate(() => global.astricutTest.trace);
     }
+    sim.refresh = refresh;
     await refresh();
     const monitor = (async () => {
         while (!closing) {

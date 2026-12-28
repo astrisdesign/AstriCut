@@ -1,0 +1,35 @@
+$ErrorActionPreference = 'Stop'
+$zip = 'candidate/AstriCut-x64.zip'
+$digest = (Get-FileHash $zip).Hash
+if ($digest -ne (Get-Content candidate/AstriCut-x64.sha256)) { throw 'Candidate checksum mismatch' }
+if ((git rev-parse HEAD) -ne (Get-Content candidate/commit.txt)) { throw 'Candidate revision mismatch' }
+$dir = Join-Path $env:RUNNER_TEMP 'AstriCut extracted'
+New-Item -ItemType Directory $dir | Out-Null
+tar -xf $zip -C $dir
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$info = Get-Content "$dir/build-info.json" | ConvertFrom-Json
+if ($info.sha -ne (git rev-parse HEAD)) { throw 'Embedded revision mismatch' }
+$exe = Join-Path $dir 'AstriCut.exe'
+$nonLoopback = @('0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
+New-NetFirewallRule -DisplayName 'AstriCut offline test' -Direction Outbound -Program $exe -RemoteAddress $nonLoopback -Action Block | Out-Null
+node bench/windows-lifecycle.mjs $exe
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+node bench/windows-smoke.mjs $exe (Get-Content package.json | ConvertFrom-Json).version | Tee-Object windows-smoke.jsonl
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$env:ASTRICUT_PACKAGE_EXE = $exe
+node bench/acceptance.mjs | Tee-Object windows-cases.jsonl
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+foreach ($resource in @('resources/app/node_modules/usb/prebuilds/win32-x64/node.napi.node', 'resources/app/renderer/visualize.js')) {
+  $broken = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString())
+  New-Item -ItemType Directory $broken | Out-Null
+  tar -xf $zip -C $broken
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+  Remove-Item (Join-Path $broken $resource) -ErrorAction Stop
+  node bench/windows-smoke.mjs (Join-Path $broken 'AstriCut.exe') (Get-Content package.json | ConvertFrom-Json).version
+  if ($LASTEXITCODE -eq 0) { throw "Missing resource passed: $resource" }
+  $global:LASTEXITCODE = 0
+  Remove-Item -Recurse -Force $broken
+}
+@{ sha=(git rev-parse HEAD); signature=$info.signature; digest=$digest.ToLowerInvariant(); rounds=2; cases=16; image=$env:ImageVersion; run=$env:GITHUB_RUN_ID } |
+  ConvertTo-Json | Set-Content windows-package.json
+Write-Output "Validated $digest"

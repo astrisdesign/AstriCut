@@ -33,6 +33,11 @@ for (let round = 1; round <= 2; round++) {
         assert.deepEqual(ports.map(p => p.LocalPort).sort(), [5176, 9236]);
         assert(ports.every(p => p.OwningProcess === evidence.pid && p.LocalAddress === '127.0.0.1'));
         assert.equal(new URL(window.url()).origin, 'http://127.0.0.1:5176');
+        const assets = await window.evaluate(async () => {
+            const paths = ['/', '/visualize.js', ...[...document.querySelectorAll('script[src], link[rel="stylesheet"]')].map(el => el.src || el.href)];
+            return Promise.all(paths.map(async url => [url, (await fetch(url)).status]));
+        });
+        for (const [url, status] of assets) assert.equal(status, 200, url);
         if (round === 1) {
             await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].minimize());
             execFileSync(exe, [], { timeout: 15000, env: { ...process.env, ASTRICUT_TEST_PROFILE: profile } });
@@ -54,7 +59,7 @@ for (let round = 1; round <= 2; round++) {
         await window.waitForFunction(() => document.querySelector('#job').textContent === 'Finished');
         assert.equal(await window.locator('#machine').innerText(), 'Idle');
         await window.locator('#display-units').click();
-        console.log(JSON.stringify({ round, ...evidence, ports, fixture: 'metric.nc', result: 'Finished, Idle' }));
+        console.log(JSON.stringify({ round, ...evidence, ports, assets, fixture: 'metric.nc', result: 'Finished, Idle' }));
     } finally {
         await app.close();
     }

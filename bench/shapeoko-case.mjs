@@ -10,6 +10,7 @@ export async function setupCase(page, sim, sensor) {
                     document.getElementById(id).textContent.includes(text),
                 [id, text],
             );
+            await sim.refresh?.();
         } catch {
             throw Error(
                 id +
@@ -321,6 +322,7 @@ export async function setupCase(page, sim, sensor) {
     sensor.slowTrip = -160;
     await measure('update');
     await waitText('machine', 'Fault');
+    await waitText('job', 'Probe fail');
     await page.waitForTimeout(300);
     assert.equal(writes().length, count);
     assert.equal(zero(), before);
@@ -337,6 +339,7 @@ export async function setupCase(page, sim, sensor) {
     const beforeMiss = sim.trace.lines.length;
     await measure('update');
     await waitText('machine', 'Fault');
+    await waitText('job', 'Probe fail');
     assert(sim.trace.lines.slice(beforeMiss).some((line) => line.includes('F800')));
     assert(!sim.trace.lines.slice(beforeMiss).some((line) => line.includes('F200')));
     assert.equal(writes().length, count);
