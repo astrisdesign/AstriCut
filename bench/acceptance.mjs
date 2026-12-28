@@ -392,9 +392,11 @@ try {
                 if (name === 'clean') {
                     if (packaged) await packaged.refresh();
                     const stream = Buffer.from(sim.trace.bytes).toString('latin1').replace(/\?/g, '');
-                    const job = stream.slice(stream.indexOf('G1 X1 Y0 F100\n'));
-                    const actual = job.split('\n').filter(line => line.startsWith('G1 ')).join('\n') + '\n';
-                    assert.equal(actual, await readFile('fixtures/reference-stream.nc', 'ascii'));
+                    const reference = await readFile('fixtures/reference-stream.nc', 'ascii');
+                    const start = stream.indexOf('G1 X1 Y0 F100\n');
+                    assert(start >= 0, 'First reference move missing');
+                    const job = stream.slice(start).replace(/^\$G\n/gm, '');
+                    assert.equal(job, reference);
                 }
                 assert.deepEqual(errors, []);
                 results.push([round, name, 'PASS']);

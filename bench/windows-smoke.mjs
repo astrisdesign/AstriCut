@@ -22,13 +22,20 @@ for (let round = 1; round <= 2; round++) {
         await window.waitForURL('http://127.0.0.1:5176/');
         const evidence = await app.evaluate(({ app }) => {
             const load = process.getBuiltinModule('module').createRequire(process.getBuiltinModule('path').join(app.getAppPath(), 'window.cjs'));
+            const serial = typeof load('serialport').SerialPort;
+            const usb = typeof load('usb').getDeviceList;
+            const bindings = Object.keys(load.cache).filter(file => file.endsWith('.node'));
             return { exe: process.execPath, version: app.getVersion(), pid: process.pid,
-                serial: typeof load('serialport').SerialPort, usb: typeof load('usb').getDeviceList };
+                serial, usb, bindings, appRoot: app.getAppPath() };
         });
         assert.equal(await realpath(evidence.exe), exe);
         assert.equal(evidence.version, version);
         assert.equal(evidence.serial, 'function');
         assert.equal(evidence.usb, 'function');
+        for (const module of ['bindings-cpp', 'usb']) {
+            assert(evidence.bindings.some(file => file.startsWith(evidence.appRoot + path.sep)
+                && file.split(path.sep).includes(module)), 'Missing bundled native module ' + module);
+        }
         const ports = listeners();
         assert.deepEqual(ports.map(p => p.LocalPort).sort(), [5176, 9236]);
         assert(ports.every(p => p.OwningProcess === evidence.pid && p.LocalAddress === '127.0.0.1'));

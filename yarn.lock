@@ -6964,7 +6964,7 @@ ejs@^3.1.8:
   dependencies:
     jake "^10.8.5"
 
-electron-builder@^26.16.1:
+electron-builder@26.16.1:
   version "26.16.1"
   resolved "https://registry.npmjs.org/electron-builder/-/electron-builder-26.16.1.tgz#6cd07239f024244ed1d6a8aa34b2a7a860e08ae2"
   integrity sha512-LrLK65QX5PUYYODXqp23FKrV7CILTtVY7mrJckNknO9jLNSMiqFkKbSMiDRw4CjOADMPVDdWLxY4mezOZWswxg==
@@ -7043,7 +7043,7 @@ electron-updater@^6.7.3:
     semver "~7.7.3"
     tiny-typed-emitter "^2.1.0"
 
-electron@^38.2.0:
+electron@38.8.6:
   version "38.8.6"
   resolved "https://registry.npmjs.org/electron/-/electron-38.8.6.tgz#887cd895eb66fd33c978f7225f83f29bdca72d0a"
   integrity sha512-lyBhcVi9QYAZL6FO6r5twAWAjWnYomo3iVDvrb5SJZlq928BGemHOKG0tPIq41NOLaCu9f3XdEEjMkjQPjprRg==
