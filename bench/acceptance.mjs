@@ -317,6 +317,10 @@ try {
                         });
                         try {
                             await once(peer, 'connect');
+                            const refusal = await peer.timeout(3000).emitWithAck(
+                                'open', '127.0.0.1', { network: true, ethernetPort: 0 },
+                            );
+                            assert.match(refusal, /loopback Grbl simulator only/);
                             for (const [verb, payload] of [
                                 ['gcode', 'G0 X999'],
                                 ['gcode', 'G10 L20 P1 X0'],
@@ -383,6 +387,13 @@ try {
                             'RX overflow ' + sim.trace.maxBytes,
                         );
                     }
+                }
+                if (name === 'clean') {
+                    if (packaged) await packaged.refresh();
+                    const stream = Buffer.from(sim.trace.bytes).toString('latin1').replace(/\?/g, '');
+                    const job = stream.slice(stream.indexOf('G1 X1 Y0 F100\n'));
+                    const actual = job.split('\n').filter(line => line.startsWith('G1 ')).join('\n') + '\n';
+                    assert.equal(actual, await readFile('fixtures/reference-stream.nc', 'ascii'));
                 }
                 assert.deepEqual(errors, []);
                 results.push([round, name, 'PASS']);

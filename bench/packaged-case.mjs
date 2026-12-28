@@ -38,7 +38,7 @@ export async function packagedCase(executablePath, options) {
     })();
     monitor.catch(() => {});
     return {
-        page, sensor, sim,
+        page, sensor, sim, refresh,
         stopApi: () => app.evaluate(() => global.astricutTest.stopApi()),
         startApi: () => app.evaluate(() => global.astricutTest.startApi()),
         async close() {

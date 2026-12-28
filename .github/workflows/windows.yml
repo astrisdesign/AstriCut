@@ -65,11 +65,15 @@ jobs:
           if ($digest -ne (Get-Content candidate/AstriCut-x64.sha256)) { throw 'Candidate checksum mismatch' }
           if ((git rev-parse HEAD) -ne (Get-Content candidate/commit.txt)) { throw 'Candidate revision mismatch' }
           $dir = Join-Path $env:RUNNER_TEMP 'AstriCut extracted'
-          Expand-Archive $zip $dir
+          New-Item -ItemType Directory $dir | Out-Null
+          tar -xf $zip -C $dir
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $info = Get-Content "$dir/build-info.json" | ConvertFrom-Json
           if ($info.sha -ne (git rev-parse HEAD)) { throw 'Embedded revision mismatch' }
           $exe = Join-Path $dir 'AstriCut.exe'
           New-NetFirewallRule -DisplayName 'AstriCut offline test' -Direction Outbound -Program $exe -RemoteAddress Internet -Action Block
+          node bench/windows-lifecycle.mjs $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node bench/windows-smoke.mjs $exe (Get-Content package.json | ConvertFrom-Json).version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:ASTRICUT_PACKAGE_EXE = $exe
@@ -77,7 +81,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           foreach ($resource in @('resources/app/node_modules/usb/prebuilds/win32-x64/node.napi.node', 'resources/app/renderer/visualize.js')) {
             $broken = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString())
-            Expand-Archive $zip $broken
+            New-Item -ItemType Directory $broken | Out-Null
+            tar -xf $zip -C $broken
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
             Remove-Item (Join-Path $broken $resource) -ErrorAction Stop
             node bench/windows-smoke.mjs (Join-Path $broken 'AstriCut.exe') (Get-Content package.json | ConvertFrom-Json).version
             if ($LASTEXITCODE -eq 0) { throw "Missing resource passed: $resource" }

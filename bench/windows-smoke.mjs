@@ -32,15 +32,27 @@ for (let round = 1; round <= 2; round++) {
         assert.deepEqual(ports.map(p => p.LocalPort).sort(), [5176, 9236]);
         assert(ports.every(p => p.OwningProcess === evidence.pid && p.LocalAddress === '127.0.0.1'));
         assert.equal(new URL(window.url()).origin, 'http://127.0.0.1:5176');
-        if (round === 2) assert.equal(await window.evaluate(() => localStorage.getItem('qualification')), 'saved');
+        if (round === 1) {
+            await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].minimize());
+            execFileSync(exe, [], { timeout: 15000, env: { ...process.env, ASTRICUT_TEST_PROFILE: profile } });
+            assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMinimized()), false);
+        } else {
+            assert.equal(await window.evaluate(() => localStorage.getItem('astricut.displayUnits')), 'in');
+            await window.locator('#display-units').click();
+        }
         await window.locator('#file').setInputFiles(path.resolve('fixtures/metric.nc'));
         await window.waitForFunction(() => document.querySelector('#bounds').textContent.includes('25.40 × 12.70'));
+        const canvas = window.locator('#canvas canvas');
+        const beforeZoom = await canvas.evaluate(el => el.toDataURL());
+        await canvas.hover();
+        await window.mouse.wheel(0, -320);
+        await window.waitForFunction(before => document.querySelector('#canvas canvas').toDataURL() !== before, beforeZoom);
         await window.locator('#connect').click();
         await window.waitForFunction(() => document.querySelector('#machine').textContent === 'Idle');
         await window.locator('#run').click();
         await window.waitForFunction(() => document.querySelector('#job').textContent === 'Finished');
         assert.equal(await window.locator('#machine').innerText(), 'Idle');
-        await window.evaluate(() => localStorage.setItem('qualification', 'saved'));
+        await window.locator('#display-units').click();
         console.log(JSON.stringify({ round, ...evidence, ports, fixture: 'metric.nc', result: 'Finished, Idle' }));
     } finally {
         await app.close();
