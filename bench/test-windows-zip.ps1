@@ -10,9 +10,15 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $info = Get-Content "$dir/build-info.json" | ConvertFrom-Json
 if ($info.sha -ne (git rev-parse HEAD)) { throw 'Embedded revision mismatch' }
 $exe = Join-Path $dir 'AstriCut.exe'
-$principal = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-icacls $dir /inheritance:r /grant:r "${principal}:(OI)(CI)RX" "*S-1-1-0:(OI)(CI)RX" "*S-1-5-18:(OI)(CI)F" | Out-Null
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
+$acl = [Security.AccessControl.DirectorySecurity]::new()
+$acl.SetAccessRuleProtection($true, $false)
+foreach ($sid in @('S-1-1-0', 'S-1-15-2-1', 'S-1-15-2-2')) {
+  $identity = [Security.Principal.SecurityIdentifier]::new($sid)
+  $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+    $identity, 'ReadAndExecute', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+  $acl.AddAccessRule($rule)
+}
+Set-Acl -LiteralPath $dir -AclObject $acl
 try {
   [IO.File]::WriteAllText((Join-Path $dir 'write-probe'), 'probe')
   throw 'Extracted directory allowed a write'
