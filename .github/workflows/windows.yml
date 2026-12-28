@@ -1,0 +1,38 @@
+name: Windows portable
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.21.0
+      - run: npm install --global yarn@1.22.22 --force
+      - run: yarn install --frozen-lockfile
+        env:
+          CYPRESS_INSTALL_BINARY: '0'
+      - run: npm --prefix bench ci
+      - run: git diff --exit-code -- package.json yarn.lock bench/package.json bench/package-lock.json
+      - run: npm run build
+      - run: yarn electron-builder --config bench/windows-builder.cjs --win dir --x64 --publish never
+      - shell: pwsh
+        run: |
+          Compress-Archive desktop-dist/win-unpacked/* AstriCut-x64.zip
+          (Get-FileHash AstriCut-x64.zip).Hash | Set-Content AstriCut-x64.sha256
+          git rev-parse HEAD | Set-Content commit.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-candidate
+          path: |
+            AstriCut-x64.zip
+            AstriCut-x64.sha256
+            commit.txt

@@ -1,14 +1,31 @@
 const { app, BrowserWindow } = require('electron');
+const { once } = require('node:events');
 const path = require('node:path');
 
 app.setName('AstriCut');
-app.setPath('userData', path.join(app.getPath('appData'), 'AstriCut'));
+app.setPath('userData', process.env.ASTRICUT_TEST_PROFILE || path.join(app.getPath('appData'), app.isPackaged ? 'AstriCut Desktop' : 'AstriCut'));
 if (!app.requestSingleInstanceLock()) {
     console.log('AstriCut instance already owns this profile.');
     app.quit();
 } else {
+    let win;
+    app.on('second-instance', () => {
+        if (!win) return;
+        if (win.isMinimized()) win.restore();
+        win.focus();
+    });
     app.whenReady().then(async () => {
-        const win = new BrowserWindow({
+        if (app.isPackaged) {
+            const { simulator } = await import('./grbl.mjs');
+            const sim = simulator({ port: 9236, record: false });
+            await once(sim.server, 'listening');
+            const start = require('./server-cli.js');
+            await start({
+                host: '127.0.0.1', port: 5176, backlog: 511, mount: [],
+                config: path.join(app.getPath('userData'), 'controller.json'),
+            });
+        }
+        win = new BrowserWindow({
             title: 'AstriCut',
             width: 1000,
             height: 720,
@@ -32,6 +49,11 @@ if (!app.requestSingleInstanceLock()) {
             'AstriCut window loaded. Profile:',
             app.getPath('userData'),
         );
+    }).catch((error) => {
+        console.error('AstriCut startup failed:', error);
+        if (!process.env.ASTRICUT_TEST_PROFILE)
+            require('electron').dialog.showErrorBox('AstriCut startup failed', error.message);
+        app.exit(1);
     });
     app.on('window-all-closed', () => app.quit());
 }
