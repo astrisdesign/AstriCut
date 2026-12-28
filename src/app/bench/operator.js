@@ -376,10 +376,12 @@ function render() {
     $('job').textContent =
         fault ||
         notice ||
-        (!running() && (program.toolChange || connected) && programBlocker()) ||
         (running()
             ? 'Job ' + (waiting ? 'awaiting controller Idle' : workflow)
-            : sessionStorage.getItem('astricut.finished') ||
+            : [
+                  sessionStorage.getItem('astricut.finished'),
+                  (program.toolChange || connected) && programBlocker(),
+              ].filter(Boolean).join(' · ') ||
               (!connected
                   ? 'Connect to start a job.'
                   : file
@@ -596,6 +598,7 @@ function finish() {
     waiting = false;
     sessionStorage.removeItem('astricut.active');
     sessionStorage.setItem('astricut.finished', 'Finished');
+    showProgress({ total: progress.total, received: progress.total });
 }
 socket.on('controller:reported-units', (units) => {
     if (probe?.stage === 'restore' && units === probe.units) {
@@ -618,12 +621,17 @@ socket.on('workflow:state', (state) => {
     }
     render();
 });
+// Grbl answers a reset during motion with ALARM:3, or ALARM:6 while homing.
+// After Stop that is expected and must not replace the Stopped message.
+const stopAlarm = (line) => awaitingReset && /^ALARM:[36]\b/i.test(line);
 socket.on('serialport:read', (line) => {
     // The server also reports the job lines it sends on this event.
     log((/^(ok|error|ALARM|Grbl |\[|<|\$\w+=)/i.test(line) ? '< ' : '> ') + line);
     if (/^Grbl /i.test(line)) {
+        const stopped = awaitingReset;
         awaitingReset = false;
-        if (running() || sessionStorage.getItem('astricut.active')) {
+        if (stopped) loadingJob = null;
+        else if (running() || sessionStorage.getItem('astricut.active')) {
             fault = 'Controller reset · Job interrupted. Inspect and home again.';
             loadingJob = null;
             waiting = false;
@@ -660,7 +668,7 @@ socket.on('serialport:read', (line) => {
         // Power-up lock: nothing has moved or failed yet.
         notice = 'Home the machine to begin.';
         render();
-    } else if (/^ALARM:/i.test(line)) {
+    } else if (/^ALARM:/i.test(line) && !stopAlarm(line)) {
         fault = line + ' · Buffered moves may still run.';
         render();
     }
@@ -675,7 +683,7 @@ socket.on('job:fault', (reason) => {
     render();
 });
 socket.on('error', (e) => {
-    if (e.code === 'Homing') return;
+    if (e.code === 'Homing' || stopAlarm(e.type + ':' + e.code)) return;
     if (/ERROR/i.test(e.type) && !running() && !probe && !homing) {
         // A refused manual command moves nothing and keeps the position.
         notice = 'Command refused by the controller: error ' + e.code + ' · ' + e.description;
@@ -761,9 +769,11 @@ $('file').onchange = async (e) => {
     }
 };
 // Line progress reported by the sender. Completed cuts draw thin on the toolpath.
+let progress = { total: 0, done: 0 };
 function showProgress(sender) {
     const total = Number(sender?.total) || 0,
         done = Math.min(total, Number(sender?.received) || 0);
+    progress = { total, done };
     $('progress').textContent = total
         ? 'Line ' +
           done.toLocaleString() +
@@ -778,7 +788,8 @@ function showProgress(sender) {
     $('legend-todo').textContent = done ? 'Remaining' : 'Cut';
 }
 socket.on('sender:status', (sender) => {
-    if (file && sender?.name === file.name) showProgress(sender);
+    // The sender rewinds when a job ends. Keep showing how far it got.
+    if (file && sender?.name === file.name && (sender.received || !progress.done)) showProgress(sender);
 });
 $('run').onclick = () => {
     if ($('run').disabled) return;
@@ -834,12 +845,15 @@ function advanceProbe(pos) {
     if (modal.units !== 'G21' || modal.distance !== 'G90') return;
     if (p.stage === 'clearance' && at('z', p.clearance) && !status.pinState?.P) {
         p.stage = 'traverse';
+        note = 'Moving to the BitSetter';
         cmd('gcode', 'G53 G0 X' + p.x + ' Y' + p.y);
     } else if (p.stage === 'traverse' && overSetter && at('z', p.clearance) && !status.pinState?.P) {
         p.stage = 'approach';
+        note = 'Lowering to the approach height';
         cmd('gcode', 'G53 G0 Z' + p.approach);
     } else if (p.stage === 'approach' && overSetter && at('z', p.approach) && !status.pinState?.P) {
         p.stage = 'fast';
+        note = 'Probing';
         p.from = p.approach;
         p.limit = setup.lowestZ;
         cmd('gcode', ['G91 G38.2 Z' + (p.limit - p.from).toFixed(3) + ' F' + setup.seekFeed, 'G90']);
@@ -847,6 +861,7 @@ function advanceProbe(pos) {
         Number(pos.z) <= p.trip && p.trip - Number(pos.z) < 1 && Number(pos.z) >= setup.lowestZ) {
         if (p.stage === 'fast-contact') {
             p.stage = 'backoff';
+            note = 'Backing off';
             p.from = Number(pos.z) + setup.backoff;
             if (p.from > machineProfile.travel.z[1]) {
                 $('stop').click();
@@ -864,6 +879,7 @@ function advanceProbe(pos) {
             return;
         }
         p.stage = 'slow';
+        note = 'Probing slowly';
         cmd('gcode', ['G91 G38.2 Z' + (p.limit - p.from).toFixed(3) + ' F' + setup.probeFeed, 'G90']);
     }
 }

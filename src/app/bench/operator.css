@@ -63,6 +63,7 @@ input {
 }
 button,
 .button {
+    white-space: nowrap;
     cursor: pointer;
 }
 button:hover:enabled,
@@ -304,6 +305,7 @@ select {
     text-overflow: ellipsis;
 }
 #progress {
+    flex: none;
     margin-left: auto;
     color: #bbb;
     font-variant-numeric: tabular-nums;

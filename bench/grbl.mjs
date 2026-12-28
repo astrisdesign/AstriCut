@@ -314,6 +314,8 @@ export function simulator({
                         status();
                     }
                     if (b === 24) {
+                        if (mode === 'Home') reply('ALARM:6');
+                        else if (['Run', 'Jog'].includes(mode)) reply('ALARM:3');
                         if (mode === 'Jog') moveJogs();
                         pending = [];
                         jogs = [];

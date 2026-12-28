@@ -205,6 +205,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
         await waitText('name', name);
         await click('#run');
         await waitText('job', 'Finished');
+        assert.match(await page.locator('#progress').innerText(), /^Line (\d+) of \1 · 100%$/);
         await waitText('units', 'G20');
     };
     const homesBeforeFiles = sim.trace.lines.filter((line) => line === '$H').length;
@@ -397,6 +398,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
         () => document.getElementById('run').textContent === 'Pause',
     );
     await shots('running');
+    await page.waitForFunction(() => /^Line [1-9]/.test(document.getElementById('progress').textContent));
     const priorResets = sim.trace.realtime.filter((b) => b === 24).length;
     await click('#stop');
     await page.waitForTimeout(350);
@@ -411,4 +413,24 @@ export async function setupCase(page, sim, sensor, machineFile) {
     );
     assert(sent < 130);
     assert(await page.locator('#run').isDisabled());
+    assert(await page.locator('#error-detail').isHidden());
+    assert.equal(await page.locator('#job').innerText(), 'Stopped · Re-home before continuing.');
+    assert.match(await page.locator('#progress').innerText(), /^Line [1-9]\d* of \d+ · /);
+    // A finished job that leaves the tool low says both.
+    await home();
+    await waitText('probe-note', 'Homed');
+    await page.locator('#file').setInputFiles({
+        name: 'low.nc',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('G21 G90\nS1000 M3\nG4 P0.01\nG53 G0 Z-100\nM5'),
+    });
+    await waitText('name', 'low.nc');
+    const top = Number(await page.locator('#wz').innerText());
+    if (top < 20) {
+        await page.locator('#command').fill('G10 L20 P0 Z100');
+        await page.locator('#send').click();
+        await page.waitForFunction(() => Number(document.getElementById('wz').textContent) === 100);
+    }
+    await click('#run');
+    await waitText('job', 'Finished · Raise work Z');
 }
