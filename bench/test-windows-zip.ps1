@@ -11,7 +11,7 @@ $info = Get-Content "$dir/build-info.json" | ConvertFrom-Json
 if ($info.sha -ne (git rev-parse HEAD)) { throw 'Embedded revision mismatch' }
 $exe = Join-Path $dir 'AstriCut.exe'
 $principal = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-icacls $dir /deny "${principal}:(OI)(CI)(W)" | Out-Null
+icacls $dir /deny "${principal}:(OI)(CI)(WD,AD,WEA,WA,DC,D)" | Out-Null
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 # The test driver retains its absolute Node path. The application receives no developer tool paths.
 $env:ASTRICUT_RUNTIME_PATH = "$env:SystemRoot\System32;$env:SystemRoot"
