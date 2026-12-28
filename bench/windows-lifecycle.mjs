@@ -12,7 +12,7 @@ for (const port of [5176, 9236]) {
     const foreign = net.createServer(socket => socket.end('foreign'));
     foreign.listen(port, '127.0.0.1');
     await once(foreign, 'listening');
-    const child = spawn(exe, [], { env: { ...process.env, ASTRICUT_TEST_PROFILE: profile } });
+    const child = spawn(exe, [], { env: { ...process.env, PATH: process.env.ASTRICUT_RUNTIME_PATH || process.env.PATH, ASTRICUT_TEST_PROFILE: profile } });
     const timer = setTimeout(() => child.kill(), 15000);
     try {
         const [code] = await once(child, 'exit');

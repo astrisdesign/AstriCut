@@ -20,7 +20,7 @@ export async function packagedCase(executablePath, options) {
     });
     const app = await _electron.launch({
         executablePath, args: [],
-        env: { ...process.env, ASTRICUT_TEST_PROFILE: profile, HOME: profile, USERPROFILE: profile,
+        env: { ...process.env, PATH: process.env.ASTRICUT_RUNTIME_PATH || process.env.PATH, ASTRICUT_TEST_PROFILE: profile, HOME: profile, USERPROFILE: profile,
             ASTRICUT_SIM_CASE: JSON.stringify(options) },
     });
     let closing = false;

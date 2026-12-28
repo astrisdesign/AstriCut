@@ -10,6 +10,12 @@ if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $info = Get-Content "$dir/build-info.json" | ConvertFrom-Json
 if ($info.sha -ne (git rev-parse HEAD)) { throw 'Embedded revision mismatch' }
 $exe = Join-Path $dir 'AstriCut.exe'
+$principal = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+icacls $dir /deny "${principal}:(OI)(CI)(W)" | Out-Null
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+# The test driver retains its absolute Node path. The application receives no developer tool paths.
+$env:ASTRICUT_RUNTIME_PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+$env:NODE_PATH = ''
 $nonLoopback = @('0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
 New-NetFirewallRule -DisplayName 'AstriCut offline test' -Direction Outbound -Program $exe -RemoteAddress $nonLoopback -Action Block | Out-Null
 node bench/windows-lifecycle.mjs $exe

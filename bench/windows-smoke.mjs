@@ -15,7 +15,7 @@ function listeners() {
 assert.deepEqual(listeners(), []);
 for (let round = 1; round <= 2; round++) {
     const app = await _electron.launch({ executablePath: exe, args: [], env: {
-        ...process.env, ASTRICUT_TEST_PROFILE: profile, USERPROFILE: profile, HOME: profile,
+        ...process.env, PATH: process.env.ASTRICUT_RUNTIME_PATH || process.env.PATH, ASTRICUT_TEST_PROFILE: profile, USERPROFILE: profile, HOME: profile,
     } });
     try {
         const window = await app.firstWindow();
@@ -47,7 +47,7 @@ for (let round = 1; round <= 2; round++) {
         for (const [url, status] of assets) assert.equal(status, 200, url);
         if (round === 1) {
             await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].minimize());
-            execFileSync(exe, [], { timeout: 15000, env: { ...process.env, ASTRICUT_TEST_PROFILE: profile } });
+            execFileSync(exe, [], { timeout: 15000, env: { ...process.env, PATH: process.env.ASTRICUT_RUNTIME_PATH || process.env.PATH, ASTRICUT_TEST_PROFILE: profile } });
             assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMinimized()), false);
         } else {
             assert.equal(await window.evaluate(() => localStorage.getItem('astricut.displayUnits')), 'in');
