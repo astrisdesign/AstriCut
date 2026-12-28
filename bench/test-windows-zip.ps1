@@ -23,6 +23,9 @@ $env:NODE_PATH = ''
 $env:ASTRICUT_EVIDENCE = (New-Item -ItemType Directory windows-evidence).FullName
 $nonLoopback = @('0.0.0.0-126.255.255.255','128.0.0.0-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
 New-NetFirewallRule -DisplayName 'AstriCut offline test' -Direction Outbound -Program $exe -RemoteAddress $nonLoopback -Action Block | Out-Null
+# This dedicated runner isolates the archive test from unrelated desktop processes.
+$eventId = 'AstriCut process starts'
+Register-CimIndicationEvent -Query 'SELECT * FROM Win32_ProcessStartTrace' -SourceIdentifier $eventId | Out-Null
 node bench/windows-lifecycle.mjs $exe
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 node bench/windows-smoke.mjs $exe (Get-Content package.json | ConvertFrom-Json).version | Tee-Object windows-smoke.jsonl
@@ -47,6 +50,14 @@ foreach ($resource in @('resources/app/node_modules/usb/prebuilds/win32-x64/node
   $global:LASTEXITCODE = 0
   Remove-Item -Recurse -Force $broken
 }
+$starts = @(Get-Event -SourceIdentifier $eventId -ErrorAction SilentlyContinue | ForEach-Object {
+  $process = $_.SourceEventArgs.NewEvent
+  [PSCustomObject]@{ name=$process.ProcessName; pid=$process.ProcessID; parent=$process.ParentProcessID }
+})
+Unregister-Event -SourceIdentifier $eventId
+if (-not ($starts | Where-Object name -eq 'AstriCut.exe')) { throw 'Process capture missed the tested application' }
+$starts | ConvertTo-Json | Set-Content (Join-Path $env:ASTRICUT_EVIDENCE 'processes.json')
+if ($starts | Where-Object name -in @('wsl.exe','wslhost.exe','wslrelay.exe')) { throw 'WSL started during package qualification' }
 @{ sha=(git rev-parse HEAD); signature=$info.signature; digest=$digest.ToLowerInvariant(); rounds=2; cases=16; image=$env:ImageVersion; run=$env:GITHUB_RUN_ID } |
   ConvertTo-Json | Set-Content windows-package.json
 Write-Output "Validated $digest"
