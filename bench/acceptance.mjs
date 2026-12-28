@@ -129,7 +129,8 @@ try {
                     api,
                     apiUrl + '/socket.io/?EIO=4&transport=polling',
                 );
-                await page.goto(url);
+                if (packaged) await page.waitForURL(url + '/');
+                else await page.goto(url);
                 await page.evaluate(() => {
                     const job = document.getElementById('job');
                     new MutationObserver(() => {

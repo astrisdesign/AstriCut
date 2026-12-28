@@ -19,8 +19,9 @@ for (let round = 1; round <= 2; round++) {
     } });
     try {
         const window = await app.firstWindow();
+        await window.waitForURL('http://127.0.0.1:5176/');
         const evidence = await app.evaluate(({ app }) => {
-            const load = require('node:module').createRequire(require('node:path').join(app.getAppPath(), 'window.cjs'));
+            const load = process.getBuiltinModule('module').createRequire(process.getBuiltinModule('path').join(app.getAppPath(), 'window.cjs'));
             return { exe: process.execPath, version: app.getVersion(), pid: process.pid,
                 serial: typeof load('serialport').SerialPort, usb: typeof load('usb').getDeviceList };
         });
