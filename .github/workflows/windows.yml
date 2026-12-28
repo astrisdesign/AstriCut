@@ -36,3 +36,47 @@ jobs:
             AstriCut-x64.zip
             AstriCut-x64.sha256
             commit.txt
+  extracted:
+    needs: package
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.21.0
+      - run: npm --prefix bench ci
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: windows-candidate
+          path: candidate
+      - shell: pwsh
+        run: |
+          $zip = 'candidate/AstriCut-x64.zip'
+          $digest = (Get-FileHash $zip).Hash
+          if ($digest -ne (Get-Content candidate/AstriCut-x64.sha256)) { throw 'Candidate checksum mismatch' }
+          if ((git rev-parse HEAD) -ne (Get-Content candidate/commit.txt)) { throw 'Candidate revision mismatch' }
+          $dir = Join-Path $env:RUNNER_TEMP 'AstriCut extracted'
+          Expand-Archive $zip $dir
+          $exe = Join-Path $dir 'AstriCut.exe'
+          New-NetFirewallRule -DisplayName 'AstriCut offline test' -Direction Outbound -Program $exe -RemoteAddress Internet -Action Block
+          node bench/windows-smoke.mjs $exe (Get-Content package.json | ConvertFrom-Json).version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Write-Output "Validated $digest"
+  source:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.21.0
+      - run: npm install --global yarn@1.22.22 --force
+      - run: CYPRESS_INSTALL_BINARY=0 yarn install --frozen-lockfile
+      - run: npm --prefix bench ci
+      - run: bench/node_modules/.bin/playwright-core install --with-deps chromium
+      - run: npm run build
+      - run: node --test bench/program-checks.test.mjs && yarn test --runInBand
+      - run: node bench/acceptance.mjs
