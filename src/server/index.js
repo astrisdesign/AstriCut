@@ -273,6 +273,11 @@ const createServer = (options, callback) => {
                 address,
                 port,
                 mountPoints,
+                stop: () => new Promise((resolve) => {
+                    server.once('close', resolve);
+                    cncengine.stop();
+                    server.closeAllConnections();
+                }),
                 configRestored: configRecovery.restored,
                 configBackupPath: configRecovery.backupPath,
             });

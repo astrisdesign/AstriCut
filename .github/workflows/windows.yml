@@ -63,6 +63,9 @@ jobs:
           New-NetFirewallRule -DisplayName 'AstriCut offline test' -Direction Outbound -Program $exe -RemoteAddress Internet -Action Block
           node bench/windows-smoke.mjs $exe (Get-Content package.json | ConvertFrom-Json).version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:ASTRICUT_PACKAGE_EXE = $exe
+          node bench/acceptance.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Write-Output "Validated $digest"
   source:
     runs-on: ubuntu-24.04

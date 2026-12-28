@@ -17,13 +17,27 @@ if (!app.requestSingleInstanceLock()) {
     app.whenReady().then(async () => {
         if (app.isPackaged) {
             const { simulator } = await import('./grbl.mjs');
-            const sim = simulator({ port: 9236, record: false });
+            const test = process.env.ASTRICUT_TEST_PROFILE && process.env.ASTRICUT_SIM_CASE;
+            const options = test ? JSON.parse(test) : {};
+            if (test) {
+                const sensorFile = path.join(app.getPath('userData'), 'sensor.json');
+                options.sensor = new Proxy({}, {
+                    get: (_, key) => JSON.parse(require('node:fs').readFileSync(sensorFile, 'utf8'))[key],
+                });
+            }
+            const sim = simulator({ ...options, port: 9236, record: !!test });
             await once(sim.server, 'listening');
             const start = require('./server-cli.js');
-            await start({
+            const startApi = () => start({
                 host: '127.0.0.1', port: 5176, backlog: 511, mount: [],
                 config: path.join(app.getPath('userData'), 'controller.json'),
             });
+            let api = await startApi();
+            if (test) global.astricutTest = {
+                trace: sim.trace,
+                stopApi: () => api.stop(),
+                startApi: async () => { api = await startApi(); },
+            };
         }
         win = new BrowserWindow({
             title: 'AstriCut',

@@ -8,6 +8,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { displayUnitsCase } from './display-units-case.mjs';
 import { setupCase } from './shapeoko-case.mjs';
+import { packagedCase } from './packaged-case.mjs';
 import { simulator } from './grbl.mjs';
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -50,8 +51,9 @@ async function ready(p, url) {
         }
     }, url);
 }
-const apiUrl = 'http://127.0.0.1:8106',
-    url = 'http://127.0.0.1:5176';
+const exe = process.env.ASTRICUT_PACKAGE_EXE;
+const url = 'http://127.0.0.1:5176';
+const apiUrl = exe ? url : 'http://127.0.0.1:8106';
 let browser;
 const cases = [
     'shapeoko setup',
@@ -81,16 +83,18 @@ try {
         } catch {}
         if (occupied) throw Error('Close existing listener at ' + addr);
     }
-    const vite = start(
-        process.execPath,
-        ['../../node_modules/vite/bin/vite.js'],
-        path.resolve('src/app'),
-    );
-    await ready(vite, url);
-    browser = await chromium.launch({
-        executablePath: process.env.ASTRICUT_CHROME,
-        args: ['--disable-dev-shm-usage'],
-    });
+    if (!exe) {
+        const vite = start(
+            process.execPath,
+            ['../../node_modules/vite/bin/vite.js'],
+            path.resolve('src/app'),
+        );
+        await ready(vite, url);
+        browser = await chromium.launch({
+            executablePath: process.env.ASTRICUT_CHROME,
+            args: ['--disable-dev-shm-usage'],
+        });
+    }
     for (let round = 1; round <= Number(process.env.ROUNDS || 2); round++) {
         for (const name of cases.filter(
             (n) => !process.env.ONLY || n.includes(process.env.ONLY),
@@ -103,24 +107,17 @@ try {
                 'power cut': 'power',
                 'pendant hold': 'pendant',
             }[name];
-            const sensor = {trip:-3.5};
-            const sim = simulator({
-                sensor,
-                fault,
-                split: name === 'split replies',
-                delay: 18,
-            });
-            await once(sim.server, 'listening');
-            let api = start(process.execPath, [
-                'bin/gsender',
-                '-H',
-                '127.0.0.1',
-                '-p',
-                '8106',
-            ]);
-            const page = await browser.newPage({
-                viewport: { width: 800, height: 630 },
-            });
+            const options = { sensor: { trip: -3.5 }, fault, split: name === 'split replies', delay: 18 };
+            const packaged = exe && await packagedCase(exe, options);
+            const sensor = packaged ? packaged.sensor : options.sensor;
+            const sim = packaged ? packaged.sim : simulator(options);
+            const launchApi = () => start(process.execPath, ['bin/gsender', '-H', '127.0.0.1', '-p', '8106']);
+            let api;
+            if (!packaged) {
+                await once(sim.server, 'listening');
+                api = launchApi();
+            }
+            const page = packaged ? packaged.page : await browser.newPage({ viewport: { width: 800, height: 630 } });
             page.setDefaultTimeout(7500);
             const errors = [];
             page.on('pageerror', (e) => errors.push(e.message));
@@ -128,7 +125,7 @@ try {
             const moves = () =>
                 sim.trace.lines.filter((x) => x.startsWith('G1 X'));
             try {
-                await ready(
+                if (!packaged) await ready(
                     api,
                     apiUrl + '/socket.io/?EIO=4&transport=polling',
                 );
@@ -299,22 +296,17 @@ try {
                             'live job after reload',
                         );
                     } else if (name === 'server restart') {
-                        await stop(api);
+                        if (packaged) await packaged.stopApi();
+                        else await stop(api);
                         await until(
                             async () => (await job()).includes('interrupted'),
                             'server down',
                         );
-                        api = start(process.execPath, [
-                            'bin/gsender',
-                            '-H',
-                            '127.0.0.1',
-                            '-p',
-                            '8106',
-                        ]);
-                        await ready(
-                            api,
-                            apiUrl + '/socket.io/?EIO=4&transport=polling',
-                        );
+                        if (packaged) await packaged.startApi();
+                        else {
+                            api = launchApi();
+                            await ready(api, apiUrl + '/socket.io/?EIO=4&transport=polling');
+                        }
                         await delay(1500);
                         assert.match(await job(), /interrupted/);
                         assert(await page.locator('#run').isDisabled());
@@ -405,9 +397,12 @@ try {
                     errors,
                 ]);
             } finally {
-                await page.close();
-                await stop(api);
-                await sim.close();
+                if (packaged) await packaged.close();
+                else {
+                    await page.close();
+                    await stop(api);
+                    await sim.close();
+                }
             }
             console.log(JSON.stringify(results.at(-1)));
         }
