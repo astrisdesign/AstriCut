@@ -1,0 +1,57 @@
+name: Qualify version
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  release:
+    if: github.ref_type == 'tag' && github.ref_protected
+    runs-on: ubuntu-24.04
+    environment: windows-releases
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Retrieve the tested main candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          git merge-base --is-ancestor "$sha" origin/main
+          gh api "repos/$GITHUB_REPOSITORY/commits/$sha/pulls" --jq 'any(.[]; .merged_at != null and .base.ref == "main")' | grep -Fx true
+          run=$(gh run list --workflow windows.yml --event push --branch main --commit "$sha" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          test -n "$run"
+          gh run download "$run" -n windows-candidate -D candidate
+          gh run download "$run" -n windows-package-report -D candidate
+          node bench/qualify-release.mjs candidate "$sha" "$TAG" draft
+      - name: Stage exact candidate or publish after clean Windows qualification
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            flags=(--draft --verify-tag)
+            [[ "$TAG" != *-* ]] || flags+=(--prerelease)
+            gh release create "$TAG" "${flags[@]}" candidate/* --title "AstriCut $TAG" --notes "Simulator only. Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$sha"
+          fi
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+          mkdir draft
+          gh release download "$TAG" --dir draft
+          cmp candidate/AstriCut-x64.zip draft/AstriCut-x64.zip
+          cmp candidate/windows-package.json draft/windows-package.json
+          node bench/qualify-release.mjs draft "$sha" "$TAG" draft
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            node bench/qualify-release.mjs draft "$sha" "$TAG" publish
+            gh release edit "$TAG" --draft=false
+            gh release download "$TAG" -p AstriCut-x64.zip --dir published
+            cmp candidate/AstriCut-x64.zip published/AstriCut-x64.zip
+          fi

@@ -24,8 +24,15 @@ jobs:
       - run: git diff --exit-code -- package.json yarn.lock bench/package.json bench/package-lock.json
       - run: npm run build
       - run: yarn electron-builder --config bench/windows-builder.cjs --win dir --x64 --publish never
+        env:
+          CSC_LINK: ${{ github.event_name == 'push' && secrets.WINDOWS_CERTIFICATE || '' }}
+          CSC_KEY_PASSWORD: ${{ github.event_name == 'push' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
       - shell: pwsh
         run: |
+          $sha = git rev-parse HEAD
+          $signature = Get-AuthenticodeSignature desktop-dist/win-unpacked/AstriCut.exe
+          @{ sha=$sha; source="https://github.com/$env:GITHUB_REPOSITORY/tree/$sha"; node=(node -v); yarn=(yarn -v); electron='38.8.6'; builder='26.16.1'; image=$env:ImageVersion; signature=[string]$signature.Status; locks=@(Get-FileHash yarn.lock,bench/package-lock.json | Select-Object Path,Hash) } |
+            ConvertTo-Json -Depth 5 | Set-Content desktop-dist/win-unpacked/build-info.json
           Compress-Archive desktop-dist/win-unpacked/* AstriCut-x64.zip
           (Get-FileHash AstriCut-x64.zip).Hash | Set-Content AstriCut-x64.sha256
           git rev-parse HEAD | Set-Content commit.txt
@@ -59,6 +66,8 @@ jobs:
           if ((git rev-parse HEAD) -ne (Get-Content candidate/commit.txt)) { throw 'Candidate revision mismatch' }
           $dir = Join-Path $env:RUNNER_TEMP 'AstriCut extracted'
           Expand-Archive $zip $dir
+          $info = Get-Content "$dir/build-info.json" | ConvertFrom-Json
+          if ($info.sha -ne (git rev-parse HEAD)) { throw 'Embedded revision mismatch' }
           $exe = Join-Path $dir 'AstriCut.exe'
           New-NetFirewallRule -DisplayName 'AstriCut offline test' -Direction Outbound -Program $exe -RemoteAddress Internet -Action Block
           node bench/windows-smoke.mjs $exe (Get-Content package.json | ConvertFrom-Json).version
@@ -66,7 +75,22 @@ jobs:
           $env:ASTRICUT_PACKAGE_EXE = $exe
           node bench/acceptance.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($resource in @('resources/app/node_modules/usb/prebuilds/win32-x64/node.napi.node', 'resources/app/renderer/visualize.js')) {
+            $broken = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString())
+            Expand-Archive $zip $broken
+            Remove-Item (Join-Path $broken $resource) -ErrorAction Stop
+            node bench/windows-smoke.mjs (Join-Path $broken 'AstriCut.exe') (Get-Content package.json | ConvertFrom-Json).version
+            if ($LASTEXITCODE -eq 0) { throw "Missing resource passed: $resource" }
+            $global:LASTEXITCODE = 0
+            Remove-Item -Recurse -Force $broken
+          }
+          @{ sha=(git rev-parse HEAD); signature=$info.signature; digest=$digest.ToLowerInvariant(); rounds=2; cases=16; image=$env:ImageVersion; run=$env:GITHUB_RUN_ID } |
+            ConvertTo-Json | Set-Content windows-package.json
           Write-Output "Validated $digest"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-package-report
+          path: windows-package.json
   source:
     runs-on: ubuntu-24.04
     steps:

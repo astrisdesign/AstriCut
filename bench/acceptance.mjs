@@ -412,4 +412,5 @@ try {
     await Promise.all([...children].map(stop));
     await rm(profile, { recursive: true, force: true });
 }
+if (exe && (results.length !== cases.length * 2 || process.env.ONLY)) throw Error('Incomplete package suite');
 process.exitCode = results.some((r) => r[2] === 'FAIL') ? 1 : 0;
