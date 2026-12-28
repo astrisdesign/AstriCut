@@ -8,7 +8,8 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { displayUnitsCase } from './display-units-case.mjs';
 import { setupCase } from './shapeoko-case.mjs';
-import { packagedCase } from './packaged-case.mjs';
+import { packagedCase, writeConfig } from './packaged-case.mjs';
+import { jogCase, keyCase, lockCase } from './jog-case.mjs';
 import { simulator } from './grbl.mjs';
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -22,10 +23,10 @@ async function until(fn, label, timeout = 8000) {
 }
 const profile = await mkdtemp(path.join(tmpdir(), 'astricut-acceptance-'));
 const children = new Set();
-function start(exe, args, cwd = process.cwd()) {
+function start(exe, args, cwd = process.cwd(), extra = {}) {
     const p = spawn(exe, args, {
         cwd,
-        env: { ...process.env, HOME: profile, NODE_ENV: 'development' },
+        env: { ...process.env, HOME: profile, NODE_ENV: 'development', ...extra },
         stdio: ['ignore', 'pipe', 'pipe'],
     });
     p.log = '';
@@ -52,8 +53,8 @@ async function ready(p, url) {
     }, url);
 }
 const exe = process.env.ASTRICUT_PACKAGE_EXE;
-const url = 'http://127.0.0.1:5176';
-const apiUrl = exe ? url : 'http://127.0.0.1:8106';
+// Packaged cases each own a process, so they run side by side on separate ports.
+const workers = exe ? Number(process.env.WORKERS || 4) : 1;
 let browser;
 const cases = [
     'shapeoko setup',
@@ -68,14 +69,16 @@ const cases = [
     'socket drop',
     'reconnect',
     'split replies',
-    'jog focus loss',
+    'jogging',
+    'key bindings',
+    'homing lock',
     'manual commands',
     'renderer reload',
     'server restart',
 ];
 const results = [];
 try {
-    for (const addr of [apiUrl, url]) {
+    for (const addr of exe ? [] : ['http://127.0.0.1:8106', 'http://127.0.0.1:5176']) {
         let occupied = false;
         try {
             await fetch(addr);
@@ -89,16 +92,24 @@ try {
             ['../../node_modules/vite/bin/vite.js'],
             path.resolve('src/app'),
         );
-        await ready(vite, url);
+        await ready(vite, 'http://127.0.0.1:5176');
         browser = await chromium.launch({
             executablePath: process.env.ASTRICUT_CHROME,
             args: ['--disable-dev-shm-usage'],
         });
     }
-    for (let round = 1; round <= Number(process.env.ROUNDS || 2); round++) {
-        for (const name of cases.filter(
-            (n) => !process.env.ONLY || n.includes(process.env.ONLY),
-        )) {
+    const queue = [];
+    for (let round = 1; round <= Number(process.env.ROUNDS || 2); round++)
+        for (const name of cases.filter((n) => !process.env.ONLY || n.includes(process.env.ONLY)))
+            queue.push([round, name]);
+    await Promise.all(Array.from({ length: workers }, async (_, slot) => {
+        while (queue.length) await runCase(...queue.shift(), slot);
+    }));
+    async function runCase(round, name, slot) {
+        const port = 5176 + slot * 10, simPort = 9236 + slot;
+        const url = 'http://127.0.0.1:' + port;
+        const apiUrl = exe ? url : 'http://127.0.0.1:8106';
+        {
             const fault = {
                 'error on line': 'error',
                 alarm: 'alarm',
@@ -107,11 +118,14 @@ try {
                 'power cut': 'power',
                 'pendant hold': 'pendant',
             }[name];
-            const options = { sensor: { trip: -3.5 }, fault, split: name === 'split replies', delay: 18 };
-            const packaged = exe && await packagedCase(exe, options);
+            const options = { sensor: { trip: -3.5, x: -1.5, y: -1.5 }, fault, locked: name === 'homing lock', homing: name === 'homing lock' ? 2500 : 120, split: name === 'split replies', delay: 18 };
+            const packaged = exe && await packagedCase(exe, options, port, simPort);
+            const configDir = packaged ? packaged.configDir : path.join(profile, 'config-' + round + name.replaceAll(' ', '-'));
+            if (!packaged) writeConfig(configDir, simPort);
+            const machineFile = path.join(configDir, 'machines', 'simulator.json');
             const sensor = packaged ? packaged.sensor : options.sensor;
-            const sim = packaged ? packaged.sim : simulator(options);
-            const launchApi = () => start(process.execPath, ['bin/gsender', '-H', '127.0.0.1', '-p', '8106']);
+            const sim = packaged ? packaged.sim : simulator({ ...options, port: simPort });
+            const launchApi = () => start(process.execPath, ['bin/gsender', '-H', '127.0.0.1', '-p', '8106'], process.cwd(), { ASTRICUT_CONFIG_DIR: configDir });
             let api;
             if (!packaged) {
                 await once(sim.server, 'listening');
@@ -160,45 +174,20 @@ try {
                 await page.locator('#connect').click();
                 await until(
                     async () =>
-                        (await page.locator('#machine').innerText()) === 'Idle',
-                    'connected Idle',
+                        (await page.locator('#machine').innerText()) === (name === 'homing lock' ? 'Alarm' : 'Idle'),
+                    'connected',
                 );
                 await delay(700);
                 if (name === 'display units') {
-                    await displayUnitsCase(page, sim);
+                    await displayUnitsCase(page, sim, machineFile);
                 } else if (name === 'shapeoko setup') {
-                    await setupCase(page, sim, sensor);
-                } else if (name === 'jog focus loss') {
-                    await page.keyboard.down('ArrowRight');
-                    await until(
-                        () => sim.trace.lines.some((l) => l.startsWith('$J=')),
-                        'jog command',
-                    );
-                    await until(() => sim.trace.lines.filter(l => l.includes('X10.000 F4000')).length >= 2, 'held jog continues');
-                    await page.evaluate(() =>
-                        window.dispatchEvent(new Event('blur')),
-                    );
-                    await until(
-                        () => sim.trace.realtime.includes(133),
-                        'jog cancel',
-                    );
-                    await page.keyboard.up('ArrowRight');
-                    await until(async () => (await page.locator('#machine').innerText()) === 'Idle', 'jog settled');
-                    await page.keyboard.down('PageDown');
-                    await until(() => sim.trace.lines.some(l => l.includes('Z-1.000 F300')), 'Z keyboard jog');
-                    sensor.contact = true;
-                    await until(() => sim.trace.realtime.filter(b => b === 133).length >= 2, 'probe contact cancels');
-                    await page.keyboard.up('PageDown');
-                    await until(async () => (await page.locator('#machine').innerText()) === 'Idle', 'contact settled');
-                    const count = sim.trace.lines.filter(l => l.startsWith('$J=')).length;
-                    assert(await page.locator('[data-jog="Z−"]').isDisabled());
-                    await page.keyboard.press('PageDown');
-                    await delay(300);
-                    assert.equal(sim.trace.lines.filter(l => l.startsWith('$J=')).length, count);
-                    await page.keyboard.down('PageUp');
-                    await until(() => sim.trace.lines.some(l => l.includes('Z1.000 F300')), 'retract allowed');
-                    await page.keyboard.up('PageUp');
-                    await until(() => sim.trace.realtime.filter(b => b === 133).length >= 3, 'release cancels');
+                    await setupCase(page, sim, sensor, machineFile);
+                } else if (name === 'jogging') {
+                    await jogCase(page, sim, sensor);
+                } else if (name === 'key bindings') {
+                    await keyCase(page, sim);
+                } else if (name === 'homing lock') {
+                    await lockCase(page, sim);
                 } else {
                     const lines = Array.from(
                         { length: 45 },
@@ -276,6 +265,9 @@ try {
                             () => sim.trace.states.includes('Hold:0'),
                             'hold',
                         );
+                        // One line can be on the wire when the hold arrives.
+                        await until(async () => (await job()) === 'Job paused', 'hold shown');
+                        await delay(150);
                         const n = moves().length;
                         await delay(350);
                         assert.equal(moves().length, n);
@@ -319,9 +311,9 @@ try {
                         try {
                             await once(peer, 'connect');
                             const refusal = await peer.timeout(3000).emitWithAck(
-                                'open', '127.0.0.1', { network: true, ethernetPort: 0 },
+                                'open', '127.0.0.1', { network: true, ethernetPort: 23 },
                             );
-                            assert.match(refusal, /loopback Grbl simulator only/);
+                            assert.match(refusal, /Select a machine profile/);
                             for (const [verb, payload] of [
                                 ['gcode', 'G0 X999'],
                                 ['gcode', 'G10 L20 P1 X0'],
@@ -430,5 +422,6 @@ try {
     await Promise.all([...children].map(stop));
     await rm(profile, { recursive: true, force: true });
 }
+results.sort((a, b) => a[0] - b[0]);
 if (exe && (results.length !== cases.length * 2 || process.env.ONLY)) throw Error('Incomplete package suite');
 process.exitCode = results.some((r) => r[2] === 'FAIL') ? 1 : 0;

@@ -289,7 +289,8 @@ select {
     border-bottom: 1px solid #414141;
     min-width: 0;
 }
-#program-warnings {
+#program-warnings,
+#machine-warnings {
     padding: 0.4rem 0.65rem;
     color: #ffc477;
 }
@@ -579,4 +580,59 @@ header.settings-host,
 }
 .setter-coordinates input {
     width: 100%;
+}
+
+/* Jog Speed | name, beside Home. */
+.jog-speed {
+    display: flex;
+    align-items: stretch;
+    border: 1px solid #535d60;
+    border-radius: 5px;
+    background: #2a3033;
+    overflow: hidden;
+}
+.jog-speed span {
+    padding: 0.35rem 0.55rem;
+    border-right: 1px solid #535d60;
+}
+.jog-speed select {
+    border: 0;
+    border-radius: 0;
+    font-weight: 600;
+    color: #ffc49a;
+    cursor: pointer;
+}
+.jog-speed:focus-within {
+    outline: 2px solid white;
+}
+#jog-info {
+    font-weight: 400;
+    color: #bbb;
+    margin-right: 30px;
+}
+[data-jog] {
+    touch-action: none;
+    user-select: none;
+}
+#key-help {
+    grid-template-columns: auto 1fr;
+    gap: 0.25rem 0.8rem;
+}
+#ask {
+    background: #282828;
+    color: inherit;
+    border: 1px solid #777;
+    border-radius: 7px;
+    max-width: 24rem;
+}
+#ask::backdrop {
+    background: #0008;
+}
+#ask .row {
+    justify-content: flex-end;
+    padding: 0;
+}
+#ask-yes:focus {
+    outline: 2px solid white;
+    background: #3a594d;
 }

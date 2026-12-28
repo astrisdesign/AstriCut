@@ -1,0 +1,6 @@
+@echo off
+setlocal
+rem PowerShell 7 passes a module path that breaks Windows PowerShell.
+set PSModulePath=
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0build.ps1" %*
+exit /b %errorlevel%

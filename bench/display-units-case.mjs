@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 
-export async function displayUnitsCase(page, sim) {
+export async function displayUnitsCase(page, sim, machineFile) {
     const click = (selector) => page.locator(selector).click();
     const value = (id) => page.locator('#' + id).inputValue();
     const text = (id) => page.locator('#' + id).innerText();
     const toggle = () => click('#display-units');
     const motion = () => sim.trace.lines.filter(line => /^(G|\$J)/.test(line));
-    page.once('dialog', d => d.accept());
     await click('#home');
+    await page.keyboard.press('Enter');
     await page.waitForFunction(() => document.querySelector('#probe-note').textContent === 'Homed');
     await page.locator('#offset').fill('12.7');
     await page.locator('#offset').press('Enter');
@@ -18,8 +19,9 @@ export async function displayUnitsCase(page, sim) {
     await page.locator('#setter-y').fill('-1222');
     await page.locator('#setter-z').fill('-15');
     await click('#save-setter');
+    await page.waitForFunction(() => document.querySelector('#setter-position').textContent.includes('X -25.400'));
     const initial = motion();
-    const stored = () => page.evaluate(() => localStorage.getItem('astricut.sim.setter'));
+    const stored = () => JSON.stringify(JSON.parse(readFileSync(machineFile, 'utf8')).bitSetter);
     const initialSetter = await stored();
     const shots = process.env.ASTRICUT_SCREENSHOTS;
     async function capture(unit) {
@@ -40,10 +42,9 @@ export async function displayUnitsCase(page, sim) {
     assert.match(await text('setter-position'), /X -1.00000.* in/);
     assert.equal(await text('bounds'), '1.0000 × 0.5000 × 0.0000 in');
     assert.match(await text('feed-rate'), /in\/min$/);
-    assert.equal(await page.locator('[data-jog="X−"]').getAttribute('title'), '157.4803 in/min');
+    assert.equal(await text('jog-info'), 'Step 0.01 in · 40 in/min');
     assert.match(await text('position'), /X -0.05906.* in/);
     assert.equal(await text('wx'), '-0.05906');
-    assert.equal(await page.locator('#step option:checked').innerText(), '0.0393701');
     assert.match(await page.locator('#offset').getAttribute('title'), /in$/);
     await capture('in');
     await page.locator('#setter-x').fill('-2.125');
@@ -55,6 +56,7 @@ export async function displayUnitsCase(page, sim) {
     }
     assert.equal(await stored(), initialSetter);
     await click('#save-setter');
+    await page.waitForFunction(() => document.querySelector('#setter-position').textContent.includes('X -2.12500'));
     assert(Math.abs(JSON.parse(await stored()).x + 53.975) < 1e-10);
     await click('#close-settings');
     await page.locator('#offset').fill('0.125');
@@ -68,13 +70,13 @@ export async function displayUnitsCase(page, sim) {
         document.querySelector('#bounds').textContent.includes('1.0000 × 0.5000'));
     await click('[data-jog="X−"]');
     await page.waitForFunction(() => document.querySelector('#log').textContent.includes('$J='));
-    await page.waitForFunction(() => document.querySelector('#wx').textContent === '-0.09843');
+    await page.waitForFunction(() => document.querySelector('#wx').textContent === '-0.06906');
     await sim.refresh?.();
-    assert(sim.trace.lines.some(line => /^\$J=G91 G21 X-1(?:\.0+)? /.test(line)));
+    assert(sim.trace.lines.some(line => /^\$J=G91 G21 X-0\.254 /.test(line)));
     await toggle();
-    assert.equal(await text('wx'), '-2.500');
+    assert.equal(await text('wx'), '-1.754');
     await click('[data-jog="X−"]');
-    await page.waitForFunction(() => document.querySelector('#wx').textContent === '-3.500');
+    await page.waitForFunction(() => document.querySelector('#wx').textContent === '-2.008');
     // Execute each original file with the opposite display unit selected.
     for (const [fixture, modal] of [['inch', 'G20'], ['metric', 'G21']]) {
         await page.locator('#file').setInputFiles('fixtures/' + fixture + '.nc');

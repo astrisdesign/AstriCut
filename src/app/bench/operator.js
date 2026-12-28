@@ -2,6 +2,7 @@ import { io } from 'socket.io-client';
 import { viewer, drawPreview } from './preview.js';
 import { inspectProgram, startIssue } from './program-checks.mjs';
 import { loadProgram, saveProgram } from './file-store.js';
+import { AXES, holdTarget, jogFeed, stepMove, words } from './jog.mjs';
 const $ = (id) => document.getElementById(id);
 const host = '127.0.0.1',
     socket = io({ transports: ['websocket'] });
@@ -16,19 +17,26 @@ let connected = false,
     waiting = false;
 let jobFaulted = false,
     awaitingReset = false;
+let config = { machines: [], bindings: {}, problems: [] },
+    machineProfile = null,
+    speed = null,
+    rates = {};
+// referenced: machine coordinates are valid. homed: also valid for probing.
 let status = {},
     modal = {},
+    referenced = false,
     homed = false,
     homing = false;
+let notice = '';
 let probe,
     pending,
     timer,
     note = '';
 // Tool offset D = active work Z zero (machine) − BitSetter trip (machine).
 // measured: taken by probe against the work zero recorded in `wco`.
-let tool = JSON.parse(localStorage.getItem('astricut.tool') || 'null');
+let tool = null;
 const saveTool = () =>
-    localStorage.setItem('astricut.tool', JSON.stringify(tool));
+    localStorage.setItem('astricut.tool.' + machineProfile.id, JSON.stringify(tool));
 // Fresh: measured, same work system, and work Z zero unchanged since.
 const fresh = () =>
     Boolean(tool?.measured) &&
@@ -43,6 +51,11 @@ const readyForMotion = () =>
     !probe &&
     !homing;
 const available = () => readyForMotion() && !jogging;
+const canJog = () =>
+    Boolean(speed) && !pending && !$('ask').open &&
+    (available() ||
+        (jogging && !jogging.stopping && !jogging.held && connected && !running() &&
+            !statusStale && !fault && !probe && ['Idle', 'Jog'].includes(machine)));
 let inches = localStorage.getItem('astricut.displayUnits') === 'in';
 const unit = () => inches ? 'in' : 'mm';
 const factor = () => inches ? 25.4 : 1;
@@ -76,22 +89,20 @@ function renderDimensions() {
     $('display-units').title = 'Display in ' + (inches ? 'millimetres' : 'inches');
     $('display-units').setAttribute('aria-label', 'Display units: ' + unit() + '. ' + $('display-units').title);
     $('display-units').setAttribute('aria-pressed', String(inches));
-    for (const button of document.querySelectorAll('[data-jog]')) {
-        const speed = button.dataset.jog.startsWith('Z') ? 300 : 4000;
-        button.title = Number(dim(speed, 2)) + ' ' + unit() + '/min';
-    }
+    $('jog-info').textContent = speed
+        ? 'Step ' + Number(dim(speed.stepInches * 25.4, 4)) + ' ' + unit() + ' · ' +
+          (speed.inchesPerMinute === 'max' ? 'full rapid' : Number(dim(speed.inchesPerMinute * 25.4, 2)) + ' ' + unit() + '/min')
+        : '';
     for (const label of document.querySelectorAll('[data-unit]')) label.textContent = unit();
     for (const axis of ['x', 'y', 'z']) {
         const input = $('setter-' + axis);
-        input.min = (axis === 'z' ? -155 : -1250) / factor();
-        input.max = -1.5 / factor();
+        const [low, high] = machineProfile?.travel[axis] || [null, null];
+        input.min = low / factor();
+        input.max = high / factor();
     }
     document.querySelector('.setter-coordinates').setAttribute('aria-label', 'Machine coordinates (' + unit() + ')');
     $('offset').title = 'Offset must be a number within ±' + Number(dim(300, 6)) + ' ' + unit();
     $('offset').setAttribute('aria-label', 'Tool offset (' + unit() + ')');
-    for (const option of $('step').options) {
-        option.textContent = Number(dim(option.value, 5));
-    }
     if (previewSpan) $('bounds').textContent = previewSpan.map(n => dim(n, 2)).join(' × ') + ' ' + unit();
 }
 $('display-units').onclick = () => {
@@ -118,17 +129,17 @@ function showPage(name) {
     $('page').value = name;
     if (name === 'Tool offset') {
         for (const axis of ['x', 'y', 'z'])
-            showDraft('setter-' + axis, setter?.[axis]);
+            showDraft('setter-' + axis, setter()?.[axis]);
         render();
     }
     $('setter-settings').hidden = name !== 'Tool offset';
     const controls = {
-        Window: ['Simulator', 'Shapeoko 5 Pro'],
+        Window: ['Machine', machineProfile?.name || '—'],
         'Machine status': ['Position units', unit()],
         Toolpath: ['View', '[data-view]'],
         'Machine controls': ['Work system', '#wcs'],
-        Connection: ['Simulator endpoint', '127.0.0.1:9236'],
-        Jog: ['Increment (' + unit() + ')', '#step'],
+        Connection: ['Configuration folder', config.dir || '—'],
+        Jog: ['Jog speed', '#jog-speed'],
         'Job overrides': ['Feed', '[data-override="feedOverride"]'],
         'Controller traffic': ['Traffic log', '#clear'],
     };
@@ -141,6 +152,13 @@ function showPage(name) {
     box.append(heading);
     if (!target.startsWith('#') && !target.startsWith('[')) {
         box.append(target);
+        if (name === 'Connection') {
+            const reload = document.createElement('button');
+            reload.textContent = 'Reload configuration';
+            reload.disabled = connected;
+            reload.onclick = () => loadConfig().then(() => showPage(name));
+            box.append(document.createElement('br'), reload);
+        }
         return;
     }
     const source = document.querySelector(target);
@@ -184,20 +202,16 @@ for (const [name, selector] of pages) {
 $('page').onchange = () => showPage($('page').value);
 $('close-settings').onclick = () => $('settings').close();
 function validSetter(p) {
-    return (
-        p &&
-        ['x', 'y', 'z'].every(
-            (axis) =>
-                Number.isFinite(p[axis]) &&
-                p[axis] <= -1.5 &&
-                p[axis] >= (axis === 'z' ? -155 : -1250),
-        )
-    );
+    return Boolean(p && machineProfile) && AXES.every((axis) => {
+        const [low, high] = machineProfile.travel[axis];
+        return Number.isFinite(p[axis]) && p[axis] >= low && p[axis] <= high;
+    });
 }
-let setter;
-try {
-    setter = JSON.parse(localStorage.getItem('astricut.sim.setter'));
-} catch {}
+// The profile file holds the BitSetter position. Z is the approach height.
+function setter() {
+    const saved = machineProfile?.bitSetter;
+    return saved && { x: saved.x, y: saved.y, z: saved.approachZ };
+}
 function capturePosition() {
     if (
         !homed ||
@@ -222,10 +236,15 @@ function enteredSetter() {
 }
 function saveSetter(pos) {
     if (!capturePosition() || !validSetter(pos)) return;
-    localStorage.setItem('astricut.sim.setter', JSON.stringify(pos));
-    setter = pos;
-    for (const axis of ['x', 'y', 'z']) showDraft('setter-' + axis, pos[axis]);
-    render();
+    socket.emit('config:save-setter', machineProfile.id, { x: pos.x, y: pos.y, approachZ: pos.z }, (err, saved) => {
+        if (err) {
+            note = 'Not saved: ' + err;
+        } else {
+            Object.assign(machineProfile, saved);
+            for (const axis of AXES) showDraft('setter-' + axis, setter()[axis]);
+        }
+        render();
+    });
 }
 $('capture').onclick = () => saveSetter(capturePosition());
 $('save-setter').onclick = () => saveSetter(enteredSetter());
@@ -254,14 +273,18 @@ const cmd = (verb, ...args) => socket.emit('command', host, verb, ...args);
 const running = () => workflow !== 'idle' || waiting || Boolean(loadingJob);
 function render() {
     $('machine').textContent = connected
-        ? statusStale && machine
+        ? homing
+            ? 'Homing'
+            : statusStale && machine
             ? 'No status'
             : fault
             ? 'Fault'
             : machine || 'Synchronizing'
         : 'Disconnected';
     $('connect').textContent = connected ? 'Disconnect' : 'Connect';
-    $('connect').disabled = !socket.connected || (running() && connected);
+    $('connect').disabled = !socket.connected || !machineProfile || (running() && connected);
+    $('machine-profile').disabled = connected;
+    $('simulated').hidden = !machineProfile?.simulated;
     const startBlocked =
         loading ||
         !file ||
@@ -310,21 +333,24 @@ function render() {
         homing ||
         !['Idle', 'Alarm'].includes(machine);
     for (const el of document.querySelectorAll(
-        '[data-zero],[data-jog],#wcs,#send,#command',
+        '[data-zero],#wcs,#send,#command',
     ))
-        el.disabled = !available() || (el.dataset.jog === 'Z−' && probeContact);
+        el.disabled = !available();
+    // Stay enabled through a jog, or the browser drops the button release.
+    for (const el of document.querySelectorAll('[data-jog]'))
+        el.disabled = !(canJog() || jogging) || (el.dataset.jog === 'Z−' && probeContact);
     for (const el of document.querySelectorAll('[data-probe]')) {
         const blocked = probeBlocker(el.dataset.probe);
         el.disabled = Boolean(blocked);
-        el.title = blocked || 'Seek ' + Number(dim(800, 2)) + ', reprobe ' +
-            Number(dim(200, 2)) + ' ' + unit() + '/min';
+        el.title = blocked || 'Seek ' + Number(dim(machineProfile.bitSetter.seekFeed, 2)) + ', reprobe ' +
+            Number(dim(machineProfile.bitSetter.probeFeed, 2)) + ' ' + unit() + '/min';
     }
     $('capture').disabled = !capturePosition();
     $('save-setter').disabled =
         $('capture').disabled || !validSetter(enteredSetter());
-    $('setter-position').textContent = validSetter(setter)
+    $('setter-position').textContent = validSetter(setter())
         ? ['x', 'y', 'z']
-              .map((a) => a.toUpperCase() + ' ' + dim(setter[a]))
+              .map((a) => a.toUpperCase() + ' ' + dim(setter()[a]))
               .join('  ') + ' ' + unit()
         : 'Unconfigured';
     const field = $('offset');
@@ -349,12 +375,13 @@ function render() {
     $('file').disabled = loading || running();
     $('job').textContent =
         fault ||
+        notice ||
         (!running() && (program.toolChange || connected) && programBlocker()) ||
         (running()
             ? 'Job ' + (waiting ? 'awaiting controller Idle' : workflow)
             : sessionStorage.getItem('astricut.finished') ||
               (!connected
-                  ? 'Connect to the simulator to start a job.'
+                  ? 'Connect to start a job.'
                   : file
                     ? 'Ready'
                     : 'Load a file to start.'));
@@ -394,16 +421,95 @@ function interrupt(reason) {
     if (running() || sessionStorage.getItem('astricut.active'))
         fault = reason + ' · Job interrupted. Buffered moves may still run.';
     invalidateSetup(reason);
+    referenced = false;
     connected = false;
     machine = '';
     workflow = 'idle';
     waiting = false;
+    releaseAll();
     jogging = null;
+    controllerSettings = rates = {};
+    warnMachine();
     clearTimeout(heartbeatTimer);
     statusStale = true;
     render();
 }
+function selectMachine(id) {
+    machineProfile = config.machines.find((m) => m.id === id) ||
+        config.machines.find((m) => m.simulated) || config.machines[0] || null;
+    if (!machineProfile) return render();
+    localStorage.setItem('astricut.machine', machineProfile.id);
+    $('machine-profile').value = machineProfile.id;
+    $('endpoint').textContent = machineProfile.connection.host + ':' + machineProfile.connection.port;
+    tool = JSON.parse(localStorage.getItem('astricut.tool.' + machineProfile.id) || 'null');
+    $('jog-speed').replaceChildren(...machineProfile.jogSpeeds.map((s) => new Option(s.name, s.name)));
+    selectSpeed(machineProfile.defaultJogSpeed);
+    render();
+}
+function selectSpeed(name) {
+    speed = machineProfile.jogSpeeds.find((s) => s.name === name) || speed;
+    $('jog-speed').value = speed.name;
+    if (jogging?.held) restartJog();
+    renderDimensions();
+}
+$('machine-profile').onchange = () => selectMachine($('machine-profile').value);
+// Leaving focus on a menu would swallow the next jog key.
+$('jog-speed').onchange = () => {
+    selectSpeed($('jog-speed').value);
+    $('jog-speed').blur();
+};
+const describe = {
+    home: () => 'Home all axes',
+    'zero-all': () => 'Zero all axes',
+    zero: (axis) => 'Zero ' + axis.toUpperCase(),
+    jog: (axis, way) => 'Jog ' + axis.toUpperCase() + (way === 'plus' ? '+' : '−'),
+    speed: (n) => 'Jog speed: ' + (machineProfile?.jogSpeeds[n - 1]?.name || n),
+};
+function actionLabel(action) {
+    if (describe[action]) return describe[action]();
+    const [verb, axis, way] = action.split('-');
+    return axis === 'speed' ? describe.speed(way) : describe[verb](axis, way);
+}
+function showBindings() {
+    const byAction = new Map();
+    for (const [key, action] of Object.entries(config.bindings))
+        byAction.set(action, [...(byAction.get(action) || []), key.length === 1 ? key.toUpperCase() : key.replace('Arrow', '')]);
+    $('key-help').replaceChildren(...[...byAction].flatMap(([action, keys]) => {
+        const key = document.createElement('b'), label = document.createElement('span');
+        key.textContent = keys.join('  ');
+        label.textContent = actionLabel(action);
+        return [key, label];
+    }), Object.assign(document.createElement('small'), {
+        textContent: 'Tap a jog key for one step or hold to keep moving.',
+        style: 'grid-column: 1 / -1',
+    }));
+}
+const loadConfig = () => new Promise((resolve) => socket.emit('config:get', (loaded) => {
+    config = loaded;
+    $('machine-profile').replaceChildren(...config.machines.map((m) => new Option(m.name, m.id)));
+    selectMachine(localStorage.getItem('astricut.machine'));
+    showBindings();
+    warnMachine();
+    resolve();
+}));
+// Compare the controller with its profile. Nothing is written.
+let controllerSettings = {};
+function warnMachine() {
+    const wrong = connected ? Object.entries(machineProfile?.controllerSettings || {})
+        .filter(([name, value]) => name in controllerSettings && Number(controllerSettings[name]) !== value)
+        .map(([name, value]) => name + '=' + Number(controllerSettings[name]) + ' (profile ' + value + ')') : [];
+    const lines = [...config.problems];
+    if (wrong.length) lines.push('Controller settings differ from the machine profile: ' + wrong.join(', ') + '.');
+    $('machine-warnings').textContent = lines.join(' ');
+    $('machine-warnings').hidden = !lines.length;
+}
+socket.on('controller:settings', (_, reported) => {
+    controllerSettings = reported?.settings || {};
+    rates = Object.fromEntries(AXES.map((axis, i) => [axis, Number(controllerSettings['$11' + i])]));
+    warnMachine();
+});
 socket.on('connect', () => {
+    loadConfig();
     if (sessionStorage.getItem('astricut.paired'))
         socket.emit('reconnect', host);
     render();
@@ -416,7 +522,7 @@ socket.on('serialport:close', () => interrupt('Controller disconnected'));
 socket.on('controller:heartbeat', (contact) => {
     const changed = probeContact !== contact;
     probeContact = contact;
-    if (contact && jogging?.direction === 'Z−') cancel();
+    if (contact && jogging?.down) cancel();
     const recovered = statusStale;
     statusStale = false;
     clearTimeout(heartbeatTimer);
@@ -425,6 +531,11 @@ socket.on('controller:heartbeat', (contact) => {
         cancel();
         render();
     }, 1500);
+    // Grbl rounds to whole motor steps, so a settled jog may miss its target slightly.
+    if (jogging && machine === 'Idle' && Date.now() - jogging.sent > 700) {
+        jogging = null;
+        render();
+    }
     if (recovered || changed) render();
 });
 socket.on('controller:state', (_, state) => {
@@ -443,18 +554,21 @@ socket.on('controller:state', (_, state) => {
         homing &&
         machine === 'Idle' &&
         ['x', 'y', 'z'].every(
-            (a) => Math.abs(Number(status.mpos?.[a]) + 1.5) < 0.02,
+            (a) => Math.abs(Number(status.mpos?.[a]) - machineProfile.home[a]) < 0.02,
         )
     ) {
         homing = false;
-        homed = true;
+        homed = referenced = true;
         clearTimeout(timer);
         fault = '';
         $('error-detail').hidden = $('source-line').hidden = true;
         note = 'Homed';
     }
-    if (machine === 'Alarm')
-        invalidateSetup('Alarm. Inspect the simulator and home again.');
+    // A report sent before $H can still read Alarm. A failed homing sends its own ALARM line.
+    if (machine === 'Alarm' && !homing) {
+        referenced = false;
+        invalidateSetup('Alarm. Inspect the machine and home again.');
+    }
     const pos = status.mpos;
     renderCoordinates();
     if (
@@ -470,12 +584,9 @@ socket.on('controller:state', (_, state) => {
     }
     if (probe && machine === 'Idle') advanceProbe(pos);
     if (fault || !['Idle', 'Jog', 'Run'].includes(machine)) cancel();
-    if (jogging && readyForMotion() &&
-        Math.abs(Number(pos?.[jogging.axis]) - jogging.target) < 0.002) {
-        const previous = jogging;
+    if (jogging && machine === 'Idle' && (jogging.stopping ||
+        AXES.every((a) => jogging.target[a] === undefined || Math.abs(Number(pos?.[a]) - jogging.target[a]) < 0.02)))
         jogging = null;
-        if (previous.key) jog(previous.direction, previous.key);
-    }
     if (pending && canApply()) settle();
     if (note.endsWith('Retract.') && !status.pinState?.P) note = '';
     if (waiting && machine === 'Idle') finish();
@@ -508,7 +619,8 @@ socket.on('workflow:state', (state) => {
     render();
 });
 socket.on('serialport:read', (line) => {
-    log('< ' + line);
+    // The server also reports the job lines it sends on this event.
+    log((/^(ok|error|ALARM|Grbl |\[|<|\$\w+=)/i.test(line) ? '< ' : '> ') + line);
     if (/^Grbl /i.test(line)) {
         awaitingReset = false;
         if (running() || sessionStorage.getItem('astricut.active')) {
@@ -520,6 +632,7 @@ socket.on('serialport:read', (line) => {
     }
     if (/^Grbl /i.test(line) && !fault && (homed || probe || pending))
         fault = 'Controller reset. Inspect and home again.';
+    if (/^(Grbl |ALARM:)/i.test(line)) referenced = false;
     if (/^(Grbl |ALARM:|error:)/i.test(line))
         invalidateSetup('Controller reset or fault. Home again.');
     const hit = /^\[PRB:([-+\d.]+),([-+\d.]+),([-+\d.]+):([01])\]/.exec(line);
@@ -541,7 +654,11 @@ socket.on('serialport:read', (line) => {
         render();
     }
     if (/^Grbl /i.test(line)) render();
-    if (/^ALARM:/i.test(line)) {
+    if (/^ALARM:Homing/i.test(line)) {
+        // Power-up lock: nothing has moved or failed yet.
+        notice = 'Home the machine to begin.';
+        render();
+    } else if (/^ALARM:/i.test(line)) {
         fault = line + ' · Buffered moves may still run.';
         render();
     }
@@ -556,6 +673,14 @@ socket.on('job:fault', (reason) => {
     render();
 });
 socket.on('error', (e) => {
+    if (e.code === 'Homing') return;
+    if (/ERROR/i.test(e.type) && !running() && !probe && !homing) {
+        // A refused manual command moves nothing and keeps the position.
+        notice = 'Command refused by the controller: error ' + e.code + ' · ' + e.description;
+        log(notice);
+        render();
+        return;
+    }
     invalidateSetup('Controller error. Home again.');
     let label = 'Controller error';
     if (Number.isInteger(e.lineNumber) && e.origin === file?.name) {
@@ -590,18 +715,15 @@ $('connect').onclick = () => {
         socket.emit('close', host, () => interrupt('Disconnected'));
         return;
     }
+    fault = notice = '';
     socket.emit(
         'open',
         host,
-        {
-            network: true,
-            ethernetPort: 9236,
-            baudrate: 115200,
-            defaultFirmware: 'Grbl',
-        },
+        { machine: machineProfile.id },
         (err) => {
             if (err) {
-                fault = String(err.message || err);
+                fault = String(err.message || err) + ' · ' + machineProfile.connection.host + ':' +
+                    machineProfile.connection.port + '. ' + (machineProfile.connection.hint || '');
                 render();
                 return;
             }
@@ -681,6 +803,7 @@ $('run').onclick = () => {
 $('mdi').onsubmit = (e) => {
     e.preventDefault();
     if (!$('send').disabled && $('command').value.trim()) {
+        notice = '';
         invalidateSetup('Manual command. Home before probing again.');
         cmd('gcode', $('command').value.trim());
         $('command').value = '';
@@ -697,7 +820,9 @@ function invalidateSetup(reason) {
 function advanceProbe(pos) {
     const p = probe;
     if (p.stage === 'restore') return;
-    const at = (axis, target) => Math.abs(Number(pos?.[axis]) - target) < 0.002;
+    const setup = machineProfile.bitSetter;
+    // Half a motor step on the coarsest axis is 0.00625 mm.
+    const at = (axis, target) => Math.abs(Number(pos?.[axis]) - target) < 0.01;
     const overSetter = at('x', p.x) && at('y', p.y);
     if (!homed || modal.spindle !== 'M5' || modal.feedrate !== 'G94' || modal.wcs !== p.wcs ||
         Math.abs(Number(status.wco?.z) - p.offset) >= 0.001) {
@@ -714,18 +839,18 @@ function advanceProbe(pos) {
     } else if (p.stage === 'approach' && overSetter && at('z', p.approach) && !status.pinState?.P) {
         p.stage = 'fast';
         p.from = p.approach;
-        p.limit = -155;
-        cmd('gcode', ['G91 G38.2 Z' + (p.limit - p.from).toFixed(3) + ' F800', 'G90']);
+        p.limit = setup.lowestZ;
+        cmd('gcode', ['G91 G38.2 Z' + (p.limit - p.from).toFixed(3) + ' F' + setup.seekFeed, 'G90']);
     } else if (p.stage.endsWith('-contact') && overSetter && status.pinState?.P &&
-        Number(pos.z) <= p.trip && p.trip - Number(pos.z) < 1 && Number(pos.z) >= -155) {
+        Number(pos.z) <= p.trip && p.trip - Number(pos.z) < 1 && Number(pos.z) >= setup.lowestZ) {
         if (p.stage === 'fast-contact') {
             p.stage = 'backoff';
-            p.from = Number(pos.z) + 6;
-            if (p.from > -1.5) {
+            p.from = Number(pos.z) + setup.backoff;
+            if (p.from > machineProfile.travel.z[1]) {
                 $('stop').click();
                 return;
             }
-            p.limit = Math.max(-155, p.from - 7.3);
+            p.limit = Math.max(setup.lowestZ, p.from - setup.probeTravel);
             cmd('gcode', 'G53 G0 Z' + p.from.toFixed(3));
         } else {
             pending = p;
@@ -737,7 +862,7 @@ function advanceProbe(pos) {
             return;
         }
         p.stage = 'slow';
-        cmd('gcode', ['G91 G38.2 Z' + (p.limit - p.from).toFixed(3) + ' F200', 'G90']);
+        cmd('gcode', ['G91 G38.2 Z' + (p.limit - p.from).toFixed(3) + ' F' + setup.probeFeed, 'G90']);
     }
 }
 // The unmet condition for a probe action, or '' when it may run.
@@ -761,14 +886,14 @@ function probeBlocker(kind) {
         !['x', 'y', 'z'].every((axis) => Number.isFinite(parseFloat(p?.[axis])))
     )
         return 'No machine position';
-    if (parseFloat(p.z) > -1.5 || parseFloat(p.z) < -155) return 'Outside referenced Z travel';
-    if (!validSetter(setter)) return 'BitSetter position required';
+    if (parseFloat(p.z) > machineProfile.travel.z[1] + 0.01 || parseFloat(p.z) < machineProfile.travel.z[0]) return 'Outside referenced Z travel';
+    if (!validSetter(setter())) return 'BitSetter position required';
     if (kind === 'update') {
         if (!tool) return 'Measure Offset first';
         if (tool.wcs !== modal.wcs) return 'Offset is for ' + tool.wcs;
         if (
             Number.isFinite(tool.x) &&
-            Math.hypot(setter.x - tool.x, setter.y - tool.y) > 0.1
+            Math.hypot(setter().x - tool.x, setter().y - tool.y) > 0.1
         )
             return 'Measure Offset at this BitSetter';
     }
@@ -843,12 +968,33 @@ $('stop').onclick = () => {
     cmd('reset');
     render();
 };
-$('home').onclick = () => {
+// Confirm has the focus, so Enter accepts. Escape cancels.
+function ask(text) {
+    const box = $('ask');
+    if (box.open) return Promise.resolve(false);
+    releaseAll();
+    cancel();
+    $('ask-text').textContent = text;
+    box.returnValue = '';
+    box.showModal();
+    $('ask-yes').focus();
+    render();
+    return new Promise((resolve) => box.addEventListener('close', () => {
+        document.activeElement?.blur();
+        render();
+        resolve(box.returnValue === 'yes');
+    }, { once: true }));
+}
+$('ask-yes').onclick = () => $('ask').close('yes');
+$('ask-no').onclick = () => $('ask').close('');
+$('home').onclick = async () => {
     if (
         $('home').disabled ||
-        !confirm('Home all axes? Confirm the travel area is clear.')
+        !(await ask('Home all axes? Confirm the travel area is clear.')) ||
+        $('home').disabled
     )
         return;
+    notice = '';
     invalidateSetup('Homing…');
     homing = true;
     cmd('homing');
@@ -858,70 +1004,178 @@ $('home').onclick = () => {
 document.querySelectorAll('[data-zero]').forEach(
     (button) =>
         (button.onclick = () => {
-            if (!available()) return;
-            pending = null;
-            cmd(
-                'gcode',
-                'G10 L20 P0 ' +
-                    [...button.dataset.zero].map((a) => a + '0').join(' '),
-            );
-            render();
+            zero(button.dataset.zero);
         }),
 );
+function zero(axes) {
+    if (!available()) return;
+    pending = null;
+    notice = '';
+    cmd('gcode', 'G10 L20 P0 ' + [...axes].map((a) => a + '0').join(' '));
+    render();
+}
+// Status arrives every 250 ms, so a key can follow a finished jog before we know it ended.
+async function jogDone() {
+    releaseAll();
+    if (jogging?.held) cancel();
+    for (let i = 0; i < 30 && jogging; i++) await new Promise((r) => setTimeout(r, 50));
+}
+async function askZero(axes) {
+    await jogDone();
+    if (!available() || $('ask').open) return;
+    const names = axes === 'XYZ' ? 'all axes' : axes;
+    const now = [...axes].map((a) => a + ' ' + dim(status.wpos?.[a.toLowerCase()])).join('  ');
+    if (await ask('Zero ' + names + ' in ' + modal.wcs + ' at the current position? Work position now: ' + now + ' ' + unit()))
+        zero(axes);
+}
 $('wcs').onchange = () => {
     if (available()) {
         pending = null;
         cmd('gcode', $('wcs').value);
         render();
     }
+    $('wcs').blur();
 };
-function jog(direction, key = '') {
-    if (!available() || jogging || (direction === 'Z−' && probeContact)) return;
-    const axis = direction[0].toLowerCase();
-    const sign = direction.endsWith('−') ? -1 : 1;
-    const start = Number(status.mpos?.[axis]);
-    if (!Number.isFinite(start)) return;
-    const length = key ? (axis === 'z' ? 1 : 10) : Number($('step').value);
-    let distance = length * sign;
-    if (homed || direction === 'Z−') {
-        const limit = sign > 0 ? -1.5 : axis === 'z' ? -155 : -1250;
-        distance = sign * Math.min(length, Math.max(0, (limit - start) * sign));
-    }
-    if (Math.abs(distance) < 0.001) return;
+// Jogging. `held` maps each pressed key or button to its axis and direction.
+// A tap sends one step. After HOLD ms the jog runs to the travel limit and is
+// cancelled on release. CHORD ms lets two arrows start together as a diagonal.
+const HOLD = 280, CHORD = 45;
+const held = new Map();
+let stepped = false,
+    holdTimer,
+    aliveTimer;
+function heldVector() {
+    const last = [...held.values()].at(-1);
+    const vector = {};
+    for (const { axis, sign } of held.values())
+        if ((axis === 'z') === (last.axis === 'z')) vector[axis] = (vector[axis] || 0) + sign;
+    return vector;
+}
+const still = (vector) => !AXES.some((axis) => vector[axis]);
+const position = () => Object.fromEntries(AXES.map((axis) =>
+    [axis, jogging?.target?.[axis] ?? Number(status.mpos?.[axis])]));
+function sendJog(vector, target, line, isHeld) {
     pending = null;
-    jogging = { key, direction, axis, target: start + distance };
-    cmd('gcode', '$J=G91 G21 ' + direction[0] + distance.toFixed(3) +
-        (axis === 'z' ? ' F300' : ' F4000'));
+    notice = '';
+    jogging = { target: { ...jogging?.target, ...target }, down: vector.z < 0, held: isHeld, sent: Date.now() };
+    cmd('gcode', line, isHeld ? { held: true } : {});
     render();
 }
+function feedFor(vector) {
+    const feed = jogFeed(vector, speed, rates);
+    if (!feed) {
+        notice = speed.name + ' needs the controller’s rates. Reconnect to read them.';
+        render();
+    }
+    return feed;
+}
+function step(vector) {
+    if (!canJog() || still(vector) || (vector.z < 0 && probeContact)) return;
+    const from = position();
+    if (!AXES.every((axis) => Number.isFinite(from[axis]))) return;
+    // Without a reference only the lower Z limit applies.
+    const move = stepMove(from, vector, speed.stepInches * 25.4, machineProfile.travel,
+        (axis, sign) => referenced || (axis === 'z' && sign < 0));
+    const feed = feedFor(vector);
+    if (!feed || !words(move)) return;
+    const target = Object.fromEntries(Object.entries(move).map(([axis, d]) => [axis, from[axis] + d]));
+    sendJog(vector, target, '$J=G91 G21 ' + words(move) + ' F' + feed, false);
+}
+function holdJog() {
+    clearTimeout(holdTimer);
+    if (!held.size) return;
+    const vector = heldVector();
+    if (still(vector) || (vector.z < 0 && probeContact)) return;
+    if (!referenced) {
+        notice = 'Home the machine to jog continuously. Each press moves one step.';
+        render();
+        return;
+    }
+    if (!canJog()) {
+        // Waiting for the previous jog to stop.
+        if (jogging?.stopping) holdTimer = setTimeout(holdJog, 30);
+        return;
+    }
+    const target = holdTarget(position(), vector, machineProfile.travel);
+    const feed = feedFor(vector);
+    if (!feed || !words(target)) return;
+    sendJog(vector, target, '$J=G53 G90 G21 ' + words(target) + ' F' + feed, true);
+    clearInterval(aliveTimer);
+    aliveTimer = setInterval(() => cmd('jog:alive'), 150);
+}
+function restartJog() {
+    // Fingers rarely lift together: after a tap, the remaining key must be held anew.
+    const moving = jogging?.held;
+    if (moving) cancel();
+    clearTimeout(holdTimer);
+    if (held.size) holdTimer = setTimeout(holdJog, moving ? CHORD : HOLD);
+}
+function firstStep() {
+    clearTimeout(holdTimer);
+    stepped = true;
+    step(heldVector());
+    holdTimer = setTimeout(holdJog, HOLD);
+}
+function press(id, axis, sign) {
+    if (held.has(id) || (!held.size && !canJog())) return;
+    if (!held.size) stepped = false;
+    held.set(id, { axis, sign });
+    if (stepped) return restartJog();
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(firstStep, CHORD);
+}
+function release(id) {
+    if (!held.has(id)) return;
+    if (!stepped) firstStep();
+    held.delete(id);
+    restartJog();
+}
+function releaseAll() {
+    held.clear();
+    clearTimeout(holdTimer);
+}
 document.querySelectorAll('[data-jog]').forEach((button) => {
-    button.onclick = () => jog(button.dataset.jog);
+    const direction = button.dataset.jog;
+    const axis = direction[0].toLowerCase(), sign = direction.endsWith('−') ? -1 : 1;
+    button.onpointerdown = (e) => {
+        if (e.button !== 0 || button.disabled) return;
+        button.setPointerCapture(e.pointerId);
+        press('button', axis, sign);
+    };
+    button.onpointerup = button.onlostpointercapture = () => release('button');
+    // Enter or Space on a focused button.
+    button.onclick = (e) => {
+        if (e.detail === 0) step({ [axis]: sign });
+    };
 });
 document.querySelectorAll('[data-probe]').forEach(
     (button) =>
-        (button.onclick = () => {
+        (button.onclick = async () => {
             const kind = button.dataset.probe;
             if (probeBlocker(kind)) return;
             if (
                 kind === 'update' &&
                 !fresh() &&
-                !confirm(
+                !(await ask(
                     'The offset was not measured after the last Z zero. Update Tool with ' +
                         dim(tool.value) +
                         ' ' + unit() + '?',
-                )
+                ))
             )
                 return;
-            const approach = Math.max(setter.z, -15);
+            if (probeBlocker(kind)) return;
+            const { x, y, z } = setter();
+            // A low saved height must not drive a longer tool into the setter.
+            const approach = Math.max(z, -15);
             probe = {
                 approach,
-                clearance: Math.max(approach, -5, Number(status.mpos.z)),
+                clearance: Math.max(approach, machineProfile.bitSetter.clearanceZ, Number(status.mpos.z)),
                 kind,
                 units: modal.units,
                 baseline: tool?.value,
                 fresh: fresh(),
-                x: setter.x,
-                y: setter.y,
+                x,
+                y,
                 wcs: modal.wcs,
                 offset: Number(status.wco.z),
                 stage: 'clearance',
@@ -974,30 +1228,39 @@ socket.on('command:refused', (verb) => {
 $('clear').onclick = () => {
     $('log').textContent = '';
 };
-const arrows = {
-    ArrowRight: 'X+', ArrowLeft: 'X−', ArrowUp: 'Y+', ArrowDown: 'Y−',
-    PageUp: 'Z+', PageDown: 'Z−',
-};
+const typing = (target) =>
+    target.closest?.('#settings, input, select, textarea, [contenteditable]');
 window.addEventListener('keydown', (e) => {
-    if (!arrows[e.key] || e.target.closest?.('#settings, input, select, textarea, [contenteditable]') ||
-        e.ctrlKey || e.altKey || e.metaKey || pending || !available()) return;
+    const action = config.bindings[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+    if (!action || $('ask').open || typing(e.target) || e.ctrlKey || e.altKey || e.metaKey) return;
     e.preventDefault();
-    if (!e.repeat) jog(arrows[e.key], e.key);
+    if (e.repeat) return;
+    const [verb, name, way] = action.split('-');
+    if (verb === 'home') jogDone().then(() => $('home').onclick());
+    else if (verb === 'zero') askZero(name === 'all' ? 'XYZ' : name.toUpperCase());
+    else if (name === 'speed') {
+        const chosen = machineProfile?.jogSpeeds[way - 1];
+        if (chosen) selectSpeed(chosen.name);
+    } else press(e.code, name, way === 'plus' ? 1 : -1);
 });
 function cancel() {
-    if (jogging) {
-        jogging = null;
+    clearInterval(aliveTimer);
+    if (jogging && !jogging.stopping) {
+        jogging = { stopping: true, sent: Date.now() };
         cmd('jog:cancel');
         render();
     }
 }
-window.addEventListener('keyup', (e) => {
-    if (jogging?.key === e.key) cancel();
-});
-window.addEventListener('blur', cancel);
-window.addEventListener('pagehide', cancel);
+// Match releases by physical key: with Shift, + can be released as =.
+window.addEventListener('keyup', (e) => release(e.code));
+function leave() {
+    releaseAll();
+    cancel();
+}
+window.addEventListener('blur', leave);
+window.addEventListener('pagehide', leave);
 document.addEventListener('visibilitychange', () => {
-    if (document.hidden) cancel();
+    if (document.hidden) leave();
 });
 renderDimensions();
 loadProgram()

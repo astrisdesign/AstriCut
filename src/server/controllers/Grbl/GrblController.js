@@ -2229,6 +2229,10 @@ class GrblController {
 				this.write("\x85");
 			},
 			"jog:cancel": () => {
+				// Jogs still queued here would otherwise start after the cancel.
+				this.feeder.state.queue = this.feeder.state.queue.filter(
+					({ command }) => !command.startsWith("$J="),
+				);
 				this.write("\x85");
 			},
 			"macro:run": () => {

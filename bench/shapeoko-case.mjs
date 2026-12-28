@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 
-export async function setupCase(page, sim, sensor) {
+import { readFileSync } from 'node:fs';
+
+export async function setupCase(page, sim, sensor, machineFile) {
     const click = (selector) => page.locator(selector).click();
     const waitText = async (id, text) => {
         try {
@@ -30,10 +32,15 @@ export async function setupCase(page, sim, sensor) {
         await click('[data-probe="' + kind + '"]');
     };
     const dialogs = [];
-    page.on('dialog', (dialog) => {
-        dialogs.push(dialog.message());
-        dialog.accept();
-    });
+    // Confirm holds the focus, so Enter accepts.
+    const accept = async () => {
+        dialogs.push(await page.locator('#ask-text').innerText());
+        await page.keyboard.press('Enter');
+    };
+    const home = async () => {
+        await click('#home');
+        await accept();
+    };
     const shots = async (name) => {
         const directory = process.env.ASTRICUT_SCREENSHOTS;
         if (!directory) return;
@@ -87,10 +94,12 @@ export async function setupCase(page, sim, sensor) {
     assert.equal(await pixels(), original);
     assert.equal(await page.locator('#armed').count(), 0);
     assert(await page.locator('[data-probe=measure]').isDisabled());
-    await click('#home');
+    await home();
     await waitText('probe-note', 'Homed');
     assert(sim.trace.lines.includes('$H'));
-    assert(await page.locator('[data-probe=measure]').isDisabled());
+    assert(await page.locator('[data-probe=measure]').isEnabled());
+    await page.keyboard.press('4');
+    assert.equal(await page.locator('#jog-speed').inputValue(), 'Rapid');
     for (const cog of await page.locator('.cog').all()) {
         const expected = (await cog.getAttribute('title')).replace(
             / settings$/,
@@ -102,12 +111,8 @@ export async function setupCase(page, sim, sensor) {
     }
     await click('[title="Tool offset settings"]');
     await click('#capture');
-    assert.equal(
-        await page.evaluate(
-            () => JSON.parse(localStorage.getItem('astricut.sim.setter')).x,
-        ),
-        -1.5,
-    );
+    await waitText('setter-position', 'X -1.500');
+    assert.equal(JSON.parse(readFileSync(machineFile, 'utf8')).bitSetter.x, -1.5);
     await shots('settings');
     await page.reload();
     await waitText('machine', 'Idle');
@@ -115,7 +120,7 @@ export async function setupCase(page, sim, sensor) {
     await waitText('setter-position', 'X -1.500');
     assert(await page.locator('#capture').isDisabled());
     await click('#close-settings');
-    await click('#home');
+    await home();
     await waitText('probe-note', 'Homed');
     await click('[title="Tool offset settings"]');
     await click('#close-settings');
@@ -126,6 +131,7 @@ export async function setupCase(page, sim, sensor) {
             workspace,
         );
     }
+    await page.keyboard.press('4');
     await click('summary:text("Job overrides")');
     for (const [name, percent, byte] of [
         ['feed', '110', 145],
@@ -172,7 +178,7 @@ export async function setupCase(page, sim, sensor) {
             /Z (-?[\d.]+)/,
         )[1];
         await click('[data-jog="Z+"]');
-        await waitText('position', 'Z ' + (Number(z) + 1).toFixed(3));
+        await waitText('position', 'Z ' + (Number(z) + 2.54).toFixed(3));
         await page.waitForFunction(
             () => document.getElementById('machine').textContent === 'Idle',
         );
@@ -252,13 +258,13 @@ export async function setupCase(page, sim, sensor) {
     // Zeroing Z makes the offset stale; measuring again makes it fresh.
     await click('[data-zero="Z"]');
     await waitText('wz', '0.000');
-    await settle(() => Math.abs(zero() + 102.24) < 0.001, 'Z zeroed');
+    await settle(() => Math.abs(zero() + 100.7) < 0.001, 'Z zeroed');
     assert.equal(await border(), 'stale');
     await waitText('tool-state', 'Stale');
     count = writes().length;
     await measure('measure');
     await waitText('probe-note', 'Offset measured');
-    assert.equal(await offset(), '0.960');
+    assert.equal(await offset(), '2.500');
     assert.equal(await border(), 'fresh');
     assert.equal(writes().length, count);
     await shots('tool-fresh');
@@ -285,6 +291,7 @@ export async function setupCase(page, sim, sensor) {
     sensor.trip = -103.0;
     const asked = dialogs.length;
     await measure('update');
+    await accept();
     await waitText('probe-note', 'Work Z updated');
     await settle(() => Math.abs(zero() + 101.75) < 0.001, 'typed baseline');
     assert.equal(dialogs.length, asked + 1);
@@ -301,8 +308,9 @@ export async function setupCase(page, sim, sensor) {
     );
     await page.locator('#wcs').selectOption('G54');
     await click('[data-jog="X−"]');
-    await waitText('position', 'X -2.500');
+    await waitText('position', 'X -4.040');
     await measure('update');
+    await accept();
     await waitText('probe-note', 'Work Z updated');
     await retract();
     const path = sim.trace.lines
@@ -321,6 +329,7 @@ export async function setupCase(page, sim, sensor) {
     const before = zero();
     sensor.slowTrip = -160;
     await measure('update');
+    await accept();
     await waitText('machine', 'Fault');
     await waitText('job', 'Probe fail');
     await page.waitForTimeout(300);
@@ -332,24 +341,25 @@ export async function setupCase(page, sim, sensor) {
         untouched,
     );
     delete sensor.slowTrip;
-    await click('#home');
+    await home();
     await waitText('probe-note', 'Homed');
     // The saved position now misses the physical switch by 3.5 mm.
     sensor.x = -5;
     const beforeMiss = sim.trace.lines.length;
     await measure('update');
+    await accept();
     await waitText('machine', 'Fault');
     await waitText('job', 'Probe fail');
     assert(sim.trace.lines.slice(beforeMiss).some((line) => line.includes('F800')));
     assert(!sim.trace.lines.slice(beforeMiss).some((line) => line.includes('F200')));
     assert.equal(writes().length, count);
     assert.equal(zero(), before);
-    delete sensor.x;
-    await click('#home');
+    sensor.x = -1.5;
+    await home();
     await waitText('probe-note', 'Homed');
     await click('#stop');
     assert(await page.locator('#run').isDisabled());
-    await click('#home');
+    await home();
     await waitText('probe-note', 'Homed');
     await page.locator('#file').setInputFiles({
         name: 'change.nc',
@@ -380,7 +390,7 @@ export async function setupCase(page, sim, sensor) {
         sim.trace.lines.filter((line) => line.startsWith('G1 X')).length,
         0,
     );
-    await click('#home');
+    await home();
     await waitText('probe-note', 'Homed');
     await click('#run');
     await page.waitForFunction(

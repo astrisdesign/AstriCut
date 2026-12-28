@@ -7,9 +7,11 @@ module.exports = {
     directories: { output: 'desktop-dist' },
     files: [
         'package.json',
-        { from: 'output', to: '.', filter: ['server-cli.js', 'renderer/**/*', 'i18n/**/*', 'views/**/*', 'server/**/*'] },
+        { from: 'output', to: '.', filter: ['server-cli.js', 'config/**/*', 'renderer/**/*', 'i18n/**/*', 'views/**/*', 'server/**/*'] },
         { from: 'bench', to: '.', filter: ['grbl.mjs', 'window.cjs'] },
         'LICENSE', 'COPYING', 'THIRD-PARTY-NOTICES',
+        // Source maps are a third of the files and are never read at run time.
+        '!**/*.map',
     ],
-    win: { target: 'dir' },
+    win: { target: 'dir', icon: 'bench/icon.png' },
 };

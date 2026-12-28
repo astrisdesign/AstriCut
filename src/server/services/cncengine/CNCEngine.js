@@ -33,6 +33,7 @@ import EventTrigger from '../../lib/EventTrigger';
 import logger from '../../lib/logger';
 import store from '../../store';
 import config from '../configstore';
+import { findMachine, loadConfig, saveSetter } from '../machineconfig';
 import taskRunner from '../taskrunner';
 import {
     GrblController,
@@ -75,6 +76,10 @@ const isValidController = (controller) => (
 
 class CNCEngine {
     controllerClass = {};
+
+    machineId = null;
+
+    jogWatchdog = null;
 
     connection = null;
 
@@ -527,12 +532,30 @@ class CNCEngine {
                 socket.emit('ip:list', ipList);
             });
 
+            socket.on('config:get', (callback) => callback(loadConfig()));
+
+            socket.on('config:save-setter', (id, position, callback) => {
+                try {
+                    callback(null, saveSetter(id, position));
+                } catch (err) {
+                    callback(err.message);
+                }
+            });
+
             // Open serial port
             socket.on('open', (port, options, callback) => {
-                if (port !== '127.0.0.1' || options?.ethernetPort !== 9236 || options.network !== true) {
-                    callback('This local build accepts the loopback Grbl simulator only.');
+                // The address comes from the machine profile, never from the client.
+                const machine = findMachine(options?.machine);
+                if (!machine || port !== machine.connection.host) {
+                    callback('Select a machine profile before connecting.');
                     return;
                 }
+                if (this.connection?.isOpen() && this.machineId !== machine.id) {
+                    callback('Another machine is connected. Disconnect it first.');
+                    return;
+                }
+                this.machineId = machine.id;
+                options = { network: true, ethernetPort: machine.connection.port, baudrate: 115200, defaultFirmware: GRBL };
                 const engine = this;
 
                 log.debug(`socket.open("${port}", ${JSON.stringify(options)}): id=${socket.id}`);
@@ -691,6 +714,11 @@ class CNCEngine {
                 }
 
                 const overrides = ['feedOverride', 'rapidOverride', 'spindleOverride'];
+                if (cmd === 'jog:alive') {
+                    if (this.jogWatchdog) this.watchJog(controller);
+                    return;
+                }
+                const jogLine = cmd === 'gcode' && typeof args[0] === 'string' && /^\$J=[^\r\n]*$/.test(args[0]);
                 const permitted = ['reset', 'homing', ...overrides, 'gcode:load', 'gcode:start', 'gcode:pause', 'gcode:resume', 'gcode', 'jog:cancel'];
                 const duringJob = ['reset', ...overrides, 'gcode:pause', 'gcode:resume', 'jog:cancel'];
                 const active = controller.state?.status?.activeState;
@@ -698,11 +726,13 @@ class CNCEngine {
                     !(cmd === 'rapidOverride' ? [25,50,100] : [50,75,100,110]).includes(args[0]));
                 if ((controller.jobFault && cmd !== 'reset') || !permitted.includes(cmd) ||
                     invalidOverride || (cmd === 'homing' && !['Idle','Alarm'].includes(active)) ||
-                    (cmd === 'gcode' && active !== 'Idle') ||
+                    (cmd === 'gcode' && active !== 'Idle' && !(jogLine && active === 'Jog')) ||
                     (!controller.workflow.isIdle() && !duringJob.includes(cmd))) {
                     socket.emit('command:refused', cmd);
                     return;
                 }
+                if (cmd === 'jog:cancel' || cmd === 'reset') this.watchJog(null);
+                if (jogLine && args[1]?.held) this.watchJog(controller);
                 controller.command.apply(controller, [cmd].concat(args));
             });
 
@@ -724,7 +754,19 @@ class CNCEngine {
         });
     }
 
+    // A held jog runs towards the travel limit. Cancel it unless the window
+    // keeps confirming that the key is still down.
+    watchJog(controller) {
+        clearTimeout(this.jogWatchdog);
+        this.jogWatchdog = controller && setTimeout(() => {
+            this.jogWatchdog = null;
+            log.warn('Held jog lost its window. Cancelling.');
+            controller.command('jog:cancel');
+        }, 600);
+    }
+
     stop() {
+        this.watchJog(null);
         if (this.io) {
             this.io.close();
             this.io = null;

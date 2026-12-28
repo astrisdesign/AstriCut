@@ -20,20 +20,11 @@ jobs:
       - name: Check tagged version against both manifests
         if: github.ref_type == 'tag'
         run: node -e "const assert = require('node:assert/strict'); for (const file of ['./package.json', './src/package.json']) assert.equal('v' + require(file).version, process.env.GITHUB_REF_NAME)"
-      - run: npm install --global yarn@1.22.22 --force
-      - run: yarn install --frozen-lockfile
-        env:
-          CYPRESS_INSTALL_BINARY: '0'
-      - run: npm --prefix bench ci
+      - run: ./build.cmd -Zip
       - run: git diff --exit-code -- package.json yarn.lock bench/package.json bench/package-lock.json
-      - run: npm run build
-      - run: yarn electron-builder --config bench/windows-builder.cjs --win dir --x64 --publish never
       - shell: pwsh
         run: |
-          $sha = git rev-parse HEAD
-          @{ sha=$sha } | ConvertTo-Json | Set-Content desktop-dist/win-unpacked/build-info.json
-          Compress-Archive desktop-dist/win-unpacked/* AstriCut-x64.zip
-          (Get-FileHash AstriCut-x64.zip).Hash | Set-Content AstriCut-x64.sha256
+          Move-Item release/* .
           git rev-parse HEAD | Set-Content commit.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -82,5 +73,5 @@ jobs:
       - run: npm --prefix bench ci
       - run: bench/node_modules/.bin/playwright-core install --with-deps chromium
       - run: npm run build
-      - run: node --test bench/program-checks.test.mjs && yarn test --runInBand
+      - run: node --test bench/jog.test.mjs bench/program-checks.test.mjs && yarn test --runInBand
       - run: node bench/acceptance.mjs
