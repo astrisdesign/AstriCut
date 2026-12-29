@@ -84,6 +84,7 @@ Before moving:
 
 - Ask what is fitted and what is clear: tool, chuck, fixtures, stock, VFD switch. Permission covers what was said and lasts until the setup changes. If a height limit was given, such as staying above the work Z zero, keep to it.
 - Opening the USB port or plugging in the cable resets the controller and can start the spindle. Keep the VFD off for that, and leave the relay running between builds.
+- Run test jogs and jobs near the centre of the travel. Read back the position and work zero before Start: a job is not checked against the travel limits, and the Shapeoko's soft limits are off, so a wrong zero runs the machine into its end stop.
 - Note the work zeros (`$#`) before testing anything that writes them. Put them back afterwards unless told otherwise.
 - Send units with every coordinate (`G20` or `G21`). A number read in the wrong units has already caused a collision with the BitSetter.
 
