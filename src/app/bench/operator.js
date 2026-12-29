@@ -64,6 +64,11 @@ const canJog = () =>
     !$('ask').open && !jogging?.goTo && !jogging?.stopping && !jogging?.held &&
     ['Idle', 'Jog', 'Alarm'].includes(machine);
 const spindleSpeed = () => Number(status.spindle) || 0;
+// On from the moment it is asked for: the controller reports the speed later, and
+// Space or Off in between must still stop it.
+let spindleRequest = 0,
+    spindleAsked = 0;
+const spindleOn = () => spindleSpeed() > 0 || Date.now() < spindleAsked;
 let inches = localStorage.getItem('astricut.displayUnits') === 'in';
 const unit = () => inches ? 'in' : 'mm';
 const factor = () => inches ? 25.4 : 1;
@@ -121,6 +126,7 @@ function renderDimensions() {
     $('offset').title = 'Offset must be a number within ±' + Number(dim(300, 6)) + ' ' + unit();
     $('offset').setAttribute('aria-label', 'Tool offset (' + unit() + ')');
     if (previewSpan) $('bounds').textContent = previewSpan.map(n => dim(n, 2)).join(' × ') + ' ' + unit();
+    showHotkeys();
 }
 $('display-units').onclick = () => {
     inches = !inches;
@@ -342,7 +348,7 @@ $('follow-line').onclick = () => {
 };
 function linePlan() {
     if (selected < 0) return { error: 'Select a line' };
-    if (!available() || fault || lost || pending || loading || probeContact || spindleSpeed()) return { error: 'Machine must be idle and spindle off' };
+    if (!available() || fault || lost || pending || loading || probeContact || spindleOn()) return { error: 'Machine must be idle and spindle off' };
     if (!homed) return { error: 'Home before resuming' };
     if (program.toolChange || !/^G5[4-9]$/.test(modal.wcs) || !status.wco) return { error: 'Verify tool and work origin' };
     if (modal.plane !== 'G17' || modal.feedrate !== 'G94') return { error: 'Resume requires G17 and G94' };
@@ -478,10 +484,10 @@ function render() {
     for (const el of document.querySelectorAll('[data-jog]'))
         el.disabled = !(canJog() || jogging) || (el.dataset.jog === 'Z−' && probeContact);
     // A program's speed shows while it runs. Otherwise the field holds the speed to start with.
-    const spinning = spindleSpeed() > 0;
+    const spinning = spindleOn();
     $('spindle-rpm').disabled = running();
     if (document.activeElement !== $('spindle-rpm'))
-        $('spindle-rpm').value = running() && spinning ? Math.round(spindleSpeed()) : spindleRpm || '';
+        $('spindle-rpm').value = running() && spindleSpeed() ? Math.round(spindleSpeed()) : spindleRpm || '';
     $('spindle-toggle').textContent = spinning ? 'On' : 'Off';
     $('spindle-toggle').title = 'Turn the spindle ' + (spinning ? 'off' : 'on');
     $('spindle-toggle').setAttribute('aria-label', 'Spindle: ' + $('spindle-toggle').textContent);
@@ -543,6 +549,7 @@ function render() {
                   : file
                     ? 'Ready'
                     : 'Load a file to start.'));
+    showHotkeys();
 }
 const camera = viewer($('preview'));
 camera.grid(factor());
@@ -589,6 +596,7 @@ function interrupt(reason) {
     jogging = null;
     controllerSettings = rates = {};
     spindleWait = awaitingReset = false;
+    spindleAsked = 0;
     warnMachine();
     clearTimeout(heartbeatTimer);
     statusStale = true;
@@ -643,17 +651,28 @@ async function setSpindle(on) {
     // Give the keyboard back to the jog keys.
     document.activeElement?.blur();
     if (on && !rpm) return render();
+    const request = ++spindleRequest;
+    spindleAsked = on ? Date.now() + 2500 : 0;
     if (!on) cancel();
     await jogDone();
+    // The controller refuses M5 while it moves. Wait for it rather than drop the request.
+    for (let i = 0; !on && i < 60 && connected && !running() && !available(); i++)
+        await new Promise((r) => setTimeout(r, 50));
+    // A later Off or On replaces this one.
+    if (request !== spindleRequest) return;
     if (available()) cmd('gcode', on ? 'S' + rpm + ' M3' : 'M5');
+    else {
+        spindleAsked = 0;
+        if (!on && spindleSpeed() && !running()) notice = 'The spindle is still on: the controller did not take the command. Press Space again, or Stop.';
+    }
     render();
 }
 $('spindle-toggle').onclick = () => {
     $('spindle-toggle').blur();
-    setSpindle(!spindleSpeed());
+    setSpindle(!spindleOn());
 };
 $('spindle-rpm').onchange = () => {
-    if ($('spindle-rpm').value.trim() && readRpm() && spindleSpeed() && !running()) setSpindle(true);
+    if ($('spindle-rpm').value.trim() && readRpm() && spindleOn() && !running()) setSpindle(true);
     render();
 };
 $('spindle-rpm').onkeydown = (e) => {
@@ -675,7 +694,7 @@ function pause() {
     if (running()) return;
     releaseAll();
     cancel();
-    if (spindleSpeed()) setSpindle(false);
+    if (spindleOn()) setSpindle(false);
 }
 const describe = {
     pause: () => 'Pause, and stop the spindle',
@@ -692,8 +711,30 @@ function actionLabel(action) {
     const [verb, axis, way] = action.split('-');
     return axis === 'speed' ? describe.speed(way) : describe[verb](axis, way);
 }
+// Tooltips end with the control's hotkey, as set in the key bindings file.
+let byAction = new Map();
+function showHotkeys() {
+    const jogWays = { '−': 'minus', '+': 'plus' };
+    for (const [selector, action] of [
+        ['#home', 'home'], ['#zero', 'zero-all'], ['#jog-mode', 'jog-mode'], ['#spindle-toggle', 'spindle'],
+        ['#run', $('run').textContent === 'Pause' && 'pause'],
+        ...AXES.flatMap((axis) => [
+            ['.axis [data-zero="' + axis.toUpperCase() + '"]', 'zero-' + axis],
+            ...Object.entries(jogWays).map(([sign, way]) =>
+                ['[data-jog="' + axis.toUpperCase() + sign + '"]', 'jog-' + axis + '-' + way]),
+        ]),
+    ]) {
+        const keys = byAction.get(action);
+        if (!keys) continue;
+        const el = document.querySelector(selector);
+        const text = (el.title.split('\nHotkey: ')[0] || actionLabel(action)) + '\nHotkey: ' + keys.join(' or ');
+        if (el.title !== text) el.title = text;
+    }
+    const speeds = [1, 2, 3, 4].flatMap((n) => byAction.get('jog-speed-' + n) || []);
+    if (speeds.length) $('jog-speed').title = 'Jog step and speed\nHotkeys: ' + speeds.join(', ');
+}
 function showBindings() {
-    const byAction = new Map();
+    byAction = new Map();
     for (const [key, action] of Object.entries(config.bindings))
         byAction.set(action, [...(byAction.get(action) || []), key === ' ' ? 'Space' : key.replace('Arrow', '').replace(/(^|\+)([a-z])$/, (_, plus, letter) => plus + letter.toUpperCase())]);
     $('key-help').replaceChildren(...[...byAction].flatMap(([action, keys]) => {
@@ -705,6 +746,7 @@ function showBindings() {
         textContent: 'Continuous moves while a jog key is held. Step moves once per press.',
         style: 'grid-column: 1 / -1',
     }));
+    showHotkeys();
 }
 const loadConfig = () => new Promise((resolve) => socket.emit('config:get', (loaded) => {
     config = loaded;
@@ -967,7 +1009,7 @@ $('connect').onclick = () => {
     if (connected) {
         sessionStorage.removeItem('astricut.paired');
         const close = () => socket.emit('close', host, () => interrupt('Disconnected'));
-        if (spindleSpeed()) {
+        if (spindleOn()) {
             cmd('gcode', 'M5');
             setTimeout(close, 300);
         } else close();
@@ -1279,6 +1321,8 @@ $('stop').onclick = () => {
     clearTimeout(timer);
     releaseAll();
     fault = notice = note = '';
+    spindleRequest++;
+    spindleAsked = 0;
     waiting = false;
     sessionStorage.removeItem('astricut.active');
     sessionStorage.setItem('astricut.finished', 'Stopped');
@@ -1329,7 +1373,8 @@ $('home').onclick = async () => {
     invalidateSetup('Homing…');
     homing = true;
     homingSince = Date.now();
-    if (spindleSpeed()) cmd('gcode', 'M5');
+    if (spindleOn()) cmd('gcode', 'M5');
+    spindleAsked = 0;
     cmd('homing');
     render();
     timer = setTimeout(() => $('stop').click(), 90000);
@@ -1693,7 +1738,7 @@ window.addEventListener('keydown', (e) => {
     const action = config.bindings[key];
     if (!action || e.metaKey) return;
     // Space stops whatever is running, wherever the focus is. Only the MDI field needs its spaces.
-    if (action === 'pause' && (workflow === 'running' || spindleWait || jogging || spindleSpeed()) && e.target !== $('command')) {
+    if (action === 'pause' && (workflow === 'running' || spindleWait || jogging || spindleOn()) && e.target !== $('command')) {
         e.preventDefault();
         if (!e.repeat) pause();
         return;
@@ -1703,7 +1748,7 @@ window.addEventListener('keydown', (e) => {
     if (e.repeat) return;
     const [verb, name, way] = action.split('-');
     if (verb === 'pause') pause();
-    else if (verb === 'spindle') setSpindle(!spindleSpeed());
+    else if (verb === 'spindle') setSpindle(!spindleOn());
     else if (verb === 'home') jogDone().then(() => $('home').onclick());
     else if (verb === 'zero') askZero(name === 'all' ? 'XYZ' : name.toUpperCase());
     else if (name === 'mode') setJogMode(!continuous);
