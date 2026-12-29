@@ -283,6 +283,21 @@ summary button {
 #goto small {
     flex-basis: 100%;
 }
+#jog .row {
+    /* The six jog buttons and ∅ XY stay on one line in a narrow window. */
+    flex-wrap: nowrap;
+    gap: clamp(0.15rem, 1cqi, 0.4rem);
+}
+#jog .row button {
+    padding-inline: 0.4rem;
+    white-space: nowrap;
+}
+#goto-note {
+    color: #ffc49a;
+}
+#goto-note:empty {
+    display: none;
+}
 #go {
     /* Keeps its width when it reads Cancel. */
     min-width: 4.6rem;
@@ -381,26 +396,14 @@ select {
     /* Sized so a signed value such as -850.000 fills the field at any bar width. */
     font-size: clamp(1.05rem, 5.8cqi - 0.75rem, 2.4rem);
 }
-.axis output {
+.axes .axis label {
     display: flex;
     flex: 1;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.1rem 0.45rem;
+    min-width: 0;
     border-right: 1px solid #535d60;
-    user-select: all;
-    font:
-        600 1em ui-monospace,
-        Consolas,
-        monospace;
-    font-variant-numeric: tabular-nums;
-    justify-content: flex-end;
-    white-space: nowrap;
 }
-.axis output::before {
-    content: attr(data-axis);
-    color: #ffc49a;
-    margin-right: auto;
+.axes .axis:focus-within {
+    outline: 2px solid white;
 }
 .axis button {
     border: 0;
@@ -496,7 +499,7 @@ article {
     gap: 0;
     border-width: 2px;
 }
-.axis.offset span {
+.axis span {
     color: #ffc49a;
     font:
         600 1em ui-monospace,
@@ -504,7 +507,7 @@ article {
         monospace;
     padding: 0.1rem 0.45rem;
 }
-.axis.offset input {
+.axis input {
     flex: 1;
     min-width: 0;
     width: 0;
@@ -518,7 +521,7 @@ article {
     font-variant-numeric: tabular-nums;
     padding: 0.1rem 0.45rem;
 }
-.axis.offset input:focus {
+.axis input:focus {
     outline: none;
 }
 .axis.offset:focus-within {
@@ -532,7 +535,7 @@ article {
     border: 1px solid #e8892c;
     padding: 1px;
 }
-#tool-state {
+#tool :is(#tool-state, #probe-note) {
     /* Keep the line when empty so the panels below do not move. */
     min-height: 1lh;
 }
@@ -712,6 +715,10 @@ header.settings-host,
     border: 1px solid #777;
     border-radius: 7px;
     max-width: 24rem;
+}
+#ask-text {
+    white-space: pre-wrap;
+    font-variant-numeric: tabular-nums;
 }
 #ask::backdrop {
     background: #0008;

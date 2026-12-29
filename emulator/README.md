@@ -55,6 +55,7 @@ From a log of AstriCut driving the machine, 2026-12-28:
 - **Feed hold** slows down (`Hold:1`), then rests (`Hold:0`). The spindle stays on at the programmed speed.
 - **Soft reset:** at rest, including in `Hold:0`, it keeps the position and returns to `Idle` with no alarm. In motion it raises `ALARM:3`, during homing `ALARM:6`. It always restores G54, G21, G90, M5, F0 and S0.
 - **Jog cancel** slows the jog down at `$120`-`$122`. It is ignored until the jog has been acknowledged, about 8 ms after it was sent.
+- **First jog after a probe**, with no other move between: it runs as an ordinary move. It reports `Run` and ignores a jog cancel (3 of 3, 2026-12-28 and 29). A feed hold stops it.
 - **Homing** sends nothing, not even status reports, until it ends. Then come one `Home` report, if any `?` was sent, and the `ok`.
 - `FS` shows the spindle speed after the override, capped at `$30`. `A:S` follows `Ov` while the spindle is on.
 - `$I` reports `1.1h.20190830` and `VN2,14,128`.

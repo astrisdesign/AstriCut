@@ -797,7 +797,11 @@ class GrblController {
 				this.emit("controller:state", GRBL, this.state);
 			}
 
-			if (this.jogTimer) {
+			// Grbl runs the first jog after a probe as an ordinary move and ignores a jog cancel.
+			if (this.jogStopping && res.activeState === GRBL_ACTIVE_STATE_RUN && !this.feeder.hasOutstanding() && this.workflow.isIdle()) {
+				if (!this.stopTimer) this.emit("jog:reset");
+				this.stopSafely();
+			} else if (this.jogTimer && !this.stopTimer) {
 				if (res.activeState !== "Jog" && !this.feeder.hasOutstanding()) {
 					this.stopJogPoll();
 				}

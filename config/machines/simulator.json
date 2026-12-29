@@ -28,9 +28,9 @@
     "clearanceZ": -5,
     "lowestZ": -155,
     "seekFeed": 800,
-    "probeFeed": 200,
-    "backoff": 6,
-    "probeTravel": 7.3
+    "probeFeed": 100,
+    "backoff": 4,
+    "probeTravel": 5.3
   },
   "controllerSettings": {
     "$13": 0,

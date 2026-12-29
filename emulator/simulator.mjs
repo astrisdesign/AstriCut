@@ -42,7 +42,7 @@ export async function simulator({
         sensorRadius: { get: () => sensor.radius ?? 1 },
         contact: { get: () => !!sensor.contact },
         // The slow pass can miss a switch that the fast pass found.
-        refTripZ: { get: () => (sim.machine.cur?.probe && sim.machine.cur.feed === 200 && sensor.slowTrip) || sensor.trip },
+        refTripZ: { get: () => (sim.machine.cur?.probe && sim.machine.cur.feed < 400 && sensor.slowTrip) || sensor.trip },
     });
     const trace = {
         bytes: [], lines: [], realtime: [], acked: [], states: [],

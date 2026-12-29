@@ -240,6 +240,27 @@ test('jog cancel slows down; one that overtakes its jog is ignored', async () =>
   c.write(Buffer.from([0x85])); await c.idle();
   await done();
 });
+test('the first jog after a probe runs as an ordinary move: only a hold stops it', async () => {
+  const { c, sim, done } = await boot({ speed: 4 });
+  await c.cmd('G0 X-1.5 Y-1221.5 Z-140'); await c.idle();
+  c.write('G38.2 Z-150 F800\n'); await c.wait(/^\[PRB:/); await c.wait(/^ok$/); await c.idle();
+  await c.cmd('$J=G53 G90 G21 Z-1.5 F1000'); await pause(60);
+  c.write(Buffer.from([0x85])); await pause(200);
+  assert.match(await c.status(), /^<Run\|/);
+  c.write('!'); await pause(200);
+  assert.match(await c.status(), /^<Hold:0\|/);
+  const z = sim.machine.pos.z;
+  c.write('\x18'); await c.wait(/^Grbl 1\.1h/);
+  assert.strictEqual(sim.machine.pos.z, z);
+  // Any other move in between makes the next jog a normal one.
+  c.write('G53 G0 Z-140\n'); await c.wait(/^ok$/); await c.idle();
+  c.write('G38.2 Z-150 F800\n'); await c.wait(/^\[PRB:/); await c.wait(/^ok$/);
+  await c.cmd('G53 G0 Z-130'); await c.idle();
+  await c.cmd('$J=G53 G90 G21 Z-1.5 F1000'); await pause(60);
+  assert.match(await c.status(), /^<Jog\|/);
+  c.write(Buffer.from([0x85])); await c.idle();
+  await done();
+});
 test('homing is silent until one Home report and the ok; a reset during it raises ALARM:6', async () => {
   const { c, sim, done } = await boot({ speed: 4 });
   await c.cmd('G0 X-100 Y-100 Z-50'); await c.idle();

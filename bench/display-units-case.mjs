@@ -52,7 +52,7 @@ export async function displayUnitsCase(page, sim, machineFile) {
     await page.keyboard.press('j');
     assert.equal(await text('jog-info'), 'Step 0.01 in · 40 in/min');
     assert.match(await text('position'), /X -0.05906.* in/);
-    assert.equal(await text('wx'), '-0.05906');
+    assert.equal(await value('wx'), '-0.05906');
     assert.match(await page.locator('#offset').getAttribute('title'), /in$/);
     await capture('in');
     await page.locator('#setter-x').fill('-2.125');
@@ -78,13 +78,13 @@ export async function displayUnitsCase(page, sim, machineFile) {
         document.querySelector('#bounds').textContent.includes('1.0000 × 0.5000'));
     await click('[data-jog="X−"]');
     await page.waitForFunction(() => document.querySelector('#log').textContent.includes('$J='));
-    await page.waitForFunction(() => document.querySelector('#wx').textContent === '-0.06906');
+    await page.waitForFunction(() => document.querySelector('#wx').value === '-0.06906');
     await sim.refresh?.();
     assert(sim.trace.lines.some(line => /^\$J=G91 G21 X-0\.254 /.test(line)));
     await toggle();
-    assert.equal(await text('wx'), '-1.754');
+    assert.equal(await value('wx'), '-1.754');
     await click('[data-jog="X−"]');
-    await page.waitForFunction(() => document.querySelector('#wx').textContent === '-2.008');
+    await page.waitForFunction(() => document.querySelector('#wx').value === '-2.008');
     // Execute each original file with the opposite display unit selected.
     for (const [fixture, modal] of [['inch', 'G20'], ['metric', 'G21']]) {
         await page.locator('#file').setInputFiles('fixtures/' + fixture + '.nc');

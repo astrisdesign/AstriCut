@@ -77,6 +77,10 @@ function showDraft(id, mm) {
     drafts[id] = mm;
     $(id).value = Number.isFinite(mm) ? Number(dim(mm, 6)) : '';
 }
+// The work system menu can also show machine coordinates. The controller keeps its work system.
+let showMachine = false;
+const zeroOf = (axis) => showMachine ? 0 : Number(status.wco?.[axis]);
+const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 let previewSpan;
 function renderCoordinates() {
     $('units').textContent = 'Controller ' + (modal.units || '—');
@@ -84,8 +88,9 @@ function renderCoordinates() {
         ? 'Feed ' + Number(dim(status.feedrate, 2)) + ' ' + unit() + '/min'
         : '';
     if (status.wpos) {
-        for (const axis of ['x', 'y', 'z'])
-            $('w' + axis).textContent = dim(status.wpos[axis]);
+        for (const axis of AXES)
+            if (document.activeElement !== $('w' + axis))
+                $('w' + axis).value = dim((showMachine ? status.mpos : status.wpos)?.[axis]);
     }
     if (status.mpos) $('position').textContent = 'Machine　' +
         ['x','y','z'].map(a => a.toUpperCase() + ' ' + dim(status.mpos[a])).join('  ') + ' ' + unit();
@@ -351,10 +356,16 @@ function render() {
         probe ||
         homing ||
         !['Idle', 'Alarm'].includes(machine);
-    for (const el of document.querySelectorAll(
-        '[data-zero],#wcs,#send,#command',
-    ))
+    for (const el of document.querySelectorAll('#wcs,#send,#command'))
         el.disabled = !available();
+    for (const el of document.querySelectorAll('[data-zero]'))
+        el.disabled = !available() || showMachine;
+    for (const axis of AXES) {
+        const field = $('w' + axis);
+        field.readOnly = !available() || showMachine;
+        field.title = showMachine ? 'Machine position' : 'Type a value and press Enter to set the work position here';
+        if (field.readOnly && document.activeElement === field) field.blur();
+    }
     // Stay enabled through a jog, or the browser drops the button release.
     for (const el of document.querySelectorAll('[data-jog]'))
         el.disabled = !(canJog() || jogging) || (el.dataset.jog === 'Z−' && probeContact);
@@ -370,7 +381,10 @@ function render() {
     $('spindle-toggle').disabled = !available() && !(jogging && canStopJog());
     $('goto-wcs').textContent = $('wcs').value;
     $('go').textContent = jogging?.goTo ? 'Cancel' : 'Go';
-    $('go').disabled = !jogging?.goTo && !available();
+    // A refused Go gives its reason, so the button stays enabled.
+    $('go').disabled = !connected || running();
+    $('go-xy').disabled = !connected || running() || showMachine || Boolean(jogging?.goTo);
+    $('go-xy').title = showMachine ? 'Choose a work system first' : 'Go to X0 Y0 in ' + $('wcs').value;
     for (const el of document.querySelectorAll('[data-probe]')) {
         const blocked = probeBlocker(el.dataset.probe);
         el.disabled = Boolean(blocked);
@@ -459,6 +473,7 @@ function interrupt(reason) {
     invalidateSetup(reason);
     referenced = false;
     connected = false;
+    showMachine = false;
     machine = '';
     workflow = 'idle';
     waiting = false;
@@ -668,7 +683,7 @@ socket.on('controller:state', (_, state) => {
     machine = state?.status?.activeState || '';
     status = state.status || {};
     modal = state.parserstate?.modal || {};
-    if (modal.wcs) $('wcs').value = modal.wcs;
+    if (modal.wcs) $('wcs').value = showMachine ? 'Machine' : modal.wcs;
     if (Array.isArray(status.ov)) {
         for (const [i, key] of ['feed', 'rapid', 'spindle'].entries())
             document.querySelector(
@@ -701,7 +716,6 @@ socket.on('controller:state', (_, state) => {
         AXES.every((a) => jogging.target[a] === undefined || Math.abs(Number(pos?.[a]) - jogging.target[a]) < 0.02))
         jogging = null;
     if (pending && canApply()) settle();
-    if (note.endsWith('Retract.') && !status.pinState?.P) note = '';
     if (waiting && machine === 'Idle') finish();
     render();
 });
@@ -963,6 +977,19 @@ function invalidateSetup(reason) {
 function advanceProbe(pos) {
     const p = probe;
     if (p.stage === 'restore') return;
+    if (p.stage === 'retract') {
+        if (Math.abs(Number(pos?.z) - p.clearance) >= 0.01) return;
+        if (p.units === 'G20') {
+            p.stage = 'restore';
+            note = 'Restoring controller units';
+            cmd('gcode', ['G20', '$G']);
+        } else {
+            clearTimeout(timer);
+            note = p.completed;
+            probe = null;
+        }
+        return;
+    }
     const setup = machineProfile.bitSetter;
     // Half a motor step on the coarsest axis is 0.00625 mm.
     const at = (axis, target) => Math.abs(Number(pos?.[axis]) - target) < 0.01;
@@ -1047,9 +1074,10 @@ function probeBlocker(kind) {
     }
     return '';
 }
-// After contact: store the offset, or shift work Z for the new tool.
+// After contact: store the offset, or shift work Z for the new tool. Then retract at full speed.
 function settle() {
-    const p = pending;
+    const p = pending, lines = [];
+    let completed = 'Offset measured';
     pending = null;
     const zero = Number(status.wco.z);
     if (p.kind === 'measure') {
@@ -1062,13 +1090,12 @@ function settle() {
             x: p.x,
             y: p.y,
         };
-        note = 'Offset measured. Retract.';
     } else {
         // New work zero T + D puts the new tip on the old plane.
         const target = p.trip + p.baseline,
             work = Number(status.mpos.z) - target;
         if (!Number.isFinite(work)) return;
-        cmd('gcode', 'G10 L20 P0 Z' + work.toFixed(3));
+        lines.push('G10 L20 P0 Z' + work.toFixed(3));
         tool = {
             value: p.baseline,
             measured: p.fresh,
@@ -1079,16 +1106,12 @@ function settle() {
             y: p.y,
             rebase: true,
         };
-        note = 'Work Z updated. Retract.';
-    }
-    if (p.units === 'G20') {
-        probe = { stage: 'restore', units: p.units, completed: note };
-        note = 'Restoring controller units';
-        cmd('gcode', ['G20', '$G']);
-    } else {
-        clearTimeout(timer);
+        completed = 'Work Z updated';
     }
     saveTool();
+    probe = { stage: 'retract', clearance: p.clearance, units: p.units, completed };
+    note = 'Retracting';
+    cmd('gcode', [...lines, 'G53 G0 Z' + p.clearance]);
 }
 function canApply() {
     // Contact still held at the same place, work zero unchanged since start.
@@ -1151,6 +1174,10 @@ function ask(text) {
     }, { once: true }));
 }
 $('ask-yes').onclick = () => $('ask').close('yes');
+// Enter can open a prompt. Holding it must not also accept.
+$('ask-yes').onkeydown = (e) => {
+    if (e.repeat) e.preventDefault();
+};
 $('ask-no').onclick = () => $('ask').close('');
 $('home').onclick = async () => {
     if (
@@ -1175,11 +1202,47 @@ document.querySelectorAll('[data-zero]').forEach(
         }),
 );
 function zero(axes) {
-    if (!available()) return;
+    if (!available() || showMachine) return;
     pending = null;
     notice = '';
     cmd('gcode', 'G10 L20 P0 ' + [...axes].map((a) => a + '0').join(' '));
     render();
+}
+// A typed work position: the machine stays still and the work zero moves instead.
+async function askPosition(axis, mm) {
+    await jogDone();
+    if (!available() || showMachine || $('ask').open) return;
+    const name = axis.toUpperCase();
+    if (!(await ask('Set ' + name + ' in ' + modal.wcs + ' to ' + dim(mm) + ' ' + unit() + ' at the current position? Work position now: ' +
+        name + ' ' + dim(status.wpos?.[axis]) + ' ' + unit())) || !available()) return;
+    if (!['G20', 'G21'].includes(modal.units)) return;
+    pending = null;
+    notice = '';
+    // The controller reads the number in its own units.
+    cmd('gcode', 'G10 L20 P0 ' + name + (modal.units === 'G20' ? (mm / 25.4).toFixed(5) : mm.toFixed(3)));
+    render();
+}
+for (const axis of AXES) {
+    const field = $('w' + axis);
+    let shown = '';
+    field.onfocus = () => {
+        if (field.readOnly) return field.blur();
+        shown = field.value;
+        field.select();
+    };
+    field.onblur = () => renderCoordinates();
+    field.onkeydown = (e) => {
+        if (e.key === 'Escape') field.blur();
+        if (e.key !== 'Enter') return;
+        // Otherwise the same key press would also reach the prompt.
+        e.preventDefault();
+        const text = field.value.trim();
+        field.blur();
+        if (!text || text === shown) return;
+        if (NUMBER.test(text)) return askPosition(axis, Number(text) * factor());
+        notice = axis.toUpperCase() + ' must be a number.';
+        render();
+    };
 }
 // Status lags the machine, so a key can follow a finished jog before we know it ended.
 async function jogDone() {
@@ -1190,6 +1253,10 @@ async function jogDone() {
 async function askZero(axes) {
     await jogDone();
     if (!available() || $('ask').open) return;
+    if (showMachine) {
+        notice = 'Machine coordinates cannot be zeroed. Choose a work system.';
+        return render();
+    }
     const names = axes === 'XYZ' ? 'all axes' : axes;
     const now = [...axes].map((a) => a + ' ' + dim(status.wpos?.[a.toLowerCase()])).join('  ');
     if (await ask('Zero ' + names + ' in ' + modal.wcs + ' at the current position? Work position now: ' + now + ' ' + unit()))
@@ -1197,8 +1264,11 @@ async function askZero(axes) {
 }
 $('wcs').onchange = () => {
     if (available()) {
+        showMachine = $('wcs').value === 'Machine';
         pending = null;
-        cmd('gcode', $('wcs').value);
+        $('goto-note').textContent = '';
+        if (!showMachine) cmd('gcode', $('wcs').value);
+        renderCoordinates();
         render();
     }
     $('wcs').blur();
@@ -1270,50 +1340,61 @@ function jog(vector, run) {
         sendJog(vector, target, '$J=G91 G21 ' + words(move) + ' F' + feed, false);
     }
 }
-// Go To: a typed work position, sent in machine coordinates like a held jog.
+// Go To: a typed position in the selected system, sent in machine coordinates like a held jog.
 for (const axis of AXES) {
     const id = 'goto-' + axis;
     $(id).oninput = () => {
         const text = $(id).value.trim();
-        drafts[id] = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) ? Number(text) * factor() : NaN;
+        drafts[id] = NUMBER.test(text) ? Number(text) * factor() : NaN;
+        $('goto-note').textContent = '';
     };
 }
-function goTo() {
-    if (!canJog() || jogging) return;
-    const refuse = (text) => {
-        notice = 'Go To: ' + text;
-        render();
-    };
-    const entered = AXES.filter((axis) => $('goto-' + axis).value.trim());
-    if (!entered.length) return refuse('enter X, Y or Z. A blank axis stays where it is.');
-    if (!referenced) return refuse('home the machine first.');
+// `wanted` holds positions in the selected system, in mm. An axis left out stays where it is.
+// Returns the moves and the full target, or the reason there are none.
+function planGoTo(wanted) {
+    if (jogging) return 'wait until the machine stops.';
+    if (lost || machine === 'Alarm') return 'home first. The controller does not know its position.';
+    if (!canJog()) return statusStale ? 'no status from the controller.' : 'the machine is busy.';
     const from = position(), target = {};
-    for (const axis of entered) {
-        const name = axis.toUpperCase(), work = drafts['goto-' + axis], zero = Number(status.wco?.[axis]);
-        if (!Number.isFinite(work)) return refuse(name + ' must be a number.');
-        if (!Number.isFinite(zero) || !Number.isFinite(from[axis])) return refuse('no position yet.');
+    for (const [axis, value] of Object.entries(wanted)) {
+        const name = axis.toUpperCase(), zero = zeroOf(axis);
+        if (!Number.isFinite(value)) return name + ' must be a number.';
+        if (!Number.isFinite(zero) || !Number.isFinite(from[axis])) return 'no position yet.';
         const [low, high] = machineProfile.travel[axis];
         // A position read off the screen is rounded, so allow for that at the limits.
-        if (work + zero < low - 0.005 || work + zero > high + 0.005)
-            return refuse(name + ' must be between ' + dim(low - zero) + ' and ' + dim(high - zero) + ' ' + unit() + '.');
-        target[axis] = Math.min(high, Math.max(low, work + zero));
+        if (limited() && (value + zero < low - 0.005 || value + zero > high + 0.005))
+            return name + ' must be between ' + dim(low - zero) + ' and ' + dim(high - zero) + ' ' + unit() + '.';
+        target[axis] = limited() ? Math.min(high, Math.max(low, value + zero)) : value + zero;
     }
     const moves = goToMoves(from, target).map(({ target, vector }) => ({ target, vector, feed: feedFor(vector) }));
-    if (moves.some(({ feed }) => !feed)) return;
-    if (!moves.length) return refuse('already there.');
-    if (probeContact && moves.some(({ vector }) => vector.z < 0)) return refuse('probe contact. Raise Z first.');
-    for (const { target, vector, feed } of moves)
+    if (moves.some(({ feed }) => !feed)) return notice;
+    if (!moves.length) return 'already there.';
+    if (probeContact && moves.some(({ vector }) => vector.z < 0)) return 'probe contact. Raise Z first.';
+    return { moves, full: AXES.map((axis) =>
+        axis.toUpperCase() + ' ' + dim((target[axis] ?? from[axis]) - zeroOf(axis))).join('   ') + ' ' + unit() };
+}
+async function goTo(wanted) {
+    const refuse = (text) => ($('goto-note').textContent = text[0].toUpperCase() + text.slice(1));
+    $('goto-note').textContent = '';
+    if (!Object.keys(wanted).length) return refuse('enter X, Y or Z. A blank axis stays where it is.');
+    let plan = planGoTo(wanted);
+    if (!plan.moves) return refuse(plan);
+    if (!(await ask('Go to this position in ' + (showMachine ? 'machine coordinates' : modal.wcs) + '?\n' + plan.full +
+        (limited() ? '' : '\nNot homed since connecting, so travel limits are not checked.')))) return;
+    plan = planGoTo(wanted);
+    if (!plan.moves) return refuse(plan);
+    for (const { target, vector, feed } of plan.moves)
         sendJog(vector, target, '$J=G53 G90 G21 ' + words(target) + ' F' + feed, false);
     jogging.goTo = true;
     render();
 }
 $('goto').onsubmit = (e) => {
     e.preventDefault();
-    if (jogging?.goTo) cancel();
-    else goTo();
-    // Focus in a field would swallow the next jog key.
-    if (jogging) document.activeElement?.blur();
+    if (jogging?.goTo) return cancel();
+    goTo(Object.fromEntries(AXES.filter((axis) => $('goto-' + axis).value.trim())
+        .map((axis) => [axis, drafts['goto-' + axis]])));
 };
+$('go-xy').onclick = () => goTo({ x: 0, y: 0 });
 function startIn(ms) {
     clearTimeout(startTimer);
     startTimer = setTimeout(startJog, ms);
@@ -1352,6 +1433,8 @@ function releaseAll() {
     startTimer = null;
     clearInterval(aliveTimer);
 }
+// The controller ran the jog as an ordinary move, so the server stops it like Stop does.
+socket.on('jog:reset', expectReset);
 // The controller is idle again and no jog is left in its buffer.
 socket.on('jog:stopped', () => {
     const resume = jogging?.stopping;
