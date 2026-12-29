@@ -1,3 +1,4 @@
+import { resolveLine, resumeLead } from './line-resume.mjs';
 import { io } from 'socket.io-client';
 import { viewer, drawPreview } from './preview.js';
 import { inspectProgram, startIssue } from './program-checks.mjs';
@@ -281,8 +282,91 @@ for (const axis of ['x', 'y', 'z']) {
     };
 }
 let file, program = inspectProgram('');
-function setFile(selected) {
-    file = selected;
+let source = [], mapping = [], selected = -1, live = -1, resolved, resolvedWcs, jobName = '';
+const numberedRows = new Map();
+let acknowledged = -1;
+const list = $('program-lines');
+function rowText(i, marked = false) {
+    const number = String(i + 1).padStart(String(source.length).length, ' ');
+    return (marked ? '▸ ' : '  ') + number + '  │  ' + source[i];
+}
+const selectTab = (programTab) => {
+    $('program-body').hidden = !programTab;
+    $('traffic-body').hidden = programTab;
+    $('traffic-tab').setAttribute('aria-pressed', String(!programTab));
+    $('program-tab').setAttribute('aria-pressed', String(programTab));
+};
+$('traffic-tab').onclick = () => selectTab(false);
+$('program-tab').onclick = () => selectTab(true);
+function markLive(index) {
+    if (index === live) return;
+    if (list.options[live]) {
+        list.options[live].classList.remove('live');
+        list.options[live].text = rowText(live);
+    }
+    live = index;
+    const row = list.options[live];
+    if (row) {
+        row.classList.add('live');
+        row.text = rowText(live, true);
+        if (selected < 0 && !$('program-body').hidden)
+            list.scrollTop = Math.max(0, live * row.offsetHeight - list.clientHeight / 2);
+    }
+}
+list.onchange = () => {
+    selected = list.selectedIndex;
+    resolvedWcs = modal.wcs;
+    resolved = selected < 0 ? null : resolveLine(source, selected, modal.wcs);
+    render();
+};
+$('follow-line').onclick = () => {
+    list.selectedIndex = -1;
+    list.onchange();
+    const index = live;
+    markLive(-1);
+    markLive(index);
+};
+function linePlan() {
+    if (selected < 0) return { error: 'Select a line' };
+    if (!available() || fault || lost || pending || loading || probeContact || spindleSpeed()) return { error: 'Machine must be idle and spindle off' };
+    if (!homed) return { error: 'Home before resuming' };
+    if (program.toolChange || !/^G5[4-9]$/.test(modal.wcs) || !status.wco) return { error: 'Verify tool and work origin' };
+    if (modal.plane !== 'G17' || modal.feedrate !== 'G94') return { error: 'Resume requires G17 and G94' };
+    if (programBlocker()) return { error: programBlocker() };
+    if (resolvedWcs !== modal.wcs) {
+        resolvedWcs = modal.wcs;
+        resolved = resolveLine(source, selected, resolvedWcs);
+    }
+    if (resolved.error) return resolved;
+    return resumeLead(resolved, { wcs: modal.wcs, wco: status.wco, travel: machineProfile.travel, height: machineProfile.home.z });
+}
+function sourceMap(start) {
+    return source.slice(start).flatMap((line, i) => line.trim() ? [start + i] : []);
+}
+function mapJob(index = 0, prefix = 0) {
+    jobName = prefix ? file.name + ' · line ' + (index + 1) : file?.name;
+    mapping = Array(prefix).fill(null).concat(sourceMap(index));
+}
+function setFile(loaded) {
+    file = loaded;
+    source = file ? file.text.split(/\r\n|[\r\n]/) : [];
+    list.replaceChildren();
+    const rows = document.createDocumentFragment();
+    numberedRows.clear();
+    source.forEach((line, i) => {
+        rows.append(new Option(rowText(i)));
+        const match = /^\s*N(\d+)\s*(?=[A-Z])/i.exec(line);
+        if (match) {
+            const n = Number(match[1]);
+            numberedRows.set(n, numberedRows.has(n) ? null : i);
+        }
+    });
+    acknowledged = -1;
+    list.append(rows);
+    list.selectedIndex = -1;
+    list.onchange();
+    live = -1;
+    mapJob();
     program = inspectProgram(file?.text || '');
     const warnings = program.warnings;
     $('program-warnings').textContent = warnings.join(' ');
@@ -324,6 +408,15 @@ function render() {
         !!probe ||
         homing ||
         !!pending;
+    const plan = linePlan();
+    $('follow-line').hidden = !(running() && selected >= 0 && live >= 0);
+    $('line-resume').disabled = Boolean(plan.error);
+    const executing = workflow !== 'idle' && ['Run', 'Hold'].includes(machine) ? numberedRows.get(status.ln) : null;
+    markLive(executing ?? acknowledged);
+    if (executing != null && progress.done !== executing + 1)
+        showProgress({ total: source.length, received: executing + 1 });
+    $('line-state').textContent = running() && live >= 0 ? (executing != null ? 'Executing line ' : 'Acknowledged line ') + (live + 1) :
+        plan.error || 'From line ' + (selected + 1);
     const run = $('run');
     run.textContent =
         workflow === 'running' || spindleWait
@@ -724,7 +817,7 @@ function finish() {
     waiting = false;
     sessionStorage.removeItem('astricut.active');
     sessionStorage.setItem('astricut.finished', 'Finished');
-    showProgress({ total: progress.total, received: progress.total });
+    showProgress({ total: source.length, received: source.length });
 }
 socket.on('controller:reported-units', (units) => {
     if (probe?.stage === 'restore' && units === probe.units) {
@@ -833,13 +926,10 @@ socket.on('error', (e) => {
         return;
     }
     let label = 'Controller error';
-    if (Number.isInteger(e.lineNumber) && e.origin === file?.name) {
-        // Sender indexes nonempty lines. Display the operator's source line.
-        let index = -1;
-        const physical = file.text
-            .split(/\r?\n/)
-            .findIndex((line) => line.trim() && ++index === e.lineNumber);
-        if (physical >= 0) label = 'Line ' + (physical + 1);
+    if (Number.isInteger(e.lineNumber) && e.origin === jobName) {
+        const physical = mapping[e.lineNumber];
+        if (physical != null) label = 'Line ' + (physical + 1);
+        else if (physical === null) label = 'Resume positioning';
     }
     fault =
         label +
@@ -902,6 +992,7 @@ $('file').onchange = async (e) => {
     try {
         const selected = { name: f.name, text: await f.text() };
         await saveProgram(selected);
+        sessionStorage.removeItem('astricut.lineResume');
         setFile(selected);
         sessionStorage.removeItem('astricut.finished');
         draw();
@@ -933,20 +1024,47 @@ function showProgress(sender) {
 }
 socket.on('sender:status', (sender) => {
     // The sender rewinds when a job ends. Keep showing how far it got.
-    if (file && sender?.name === file.name && (sender.received || !progress.done)) showProgress(sender);
+    if (file && sender?.name === jobName && (sender.received || !progress.done)) {
+        const physical = mapping[Math.min(mapping.length, sender.received) - 1];
+        if (physical != null) {
+            acknowledged = physical;
+            showProgress({ total: source.length, received: physical + 1 });
+            render();
+        }
+    }
 });
 $('run').onclick = () => {
     if ($('run').disabled) return;
     if (workflow === 'running' || spindleWait) return cmd('gcode:pause');
     if (workflow === 'paused') return cmd('gcode:resume');
+    startSource(0, []);
+};
+$('line-resume').onclick = async () => {
+    const index = selected, before = file, origin = JSON.stringify(status.wco), wcs = modal.wcs;
+    if (linePlan().error || !(await ask('Resume at line ' + (index + 1) + ' in ' + wcs +
+        '? Confirm the tool, work zero and clear travel above the approach point.'))) return;
+    if (selected !== index || file !== before) return;
+    resolved = resolveLine(source, index, modal.wcs);
+    const plan = linePlan();
+    if (plan.error || origin !== JSON.stringify(status.wco) || wcs !== modal.wcs) return;
+    startSource(index, plan.lines);
+};
+function startSource(index, lead) {
+    const origin = JSON.stringify(status.wco), wcs = modal.wcs;
+    mapJob(index, lead.length);
+    if (lead.length) sessionStorage.setItem('astricut.lineResume', JSON.stringify([file.name, index, lead.length]));
+    else sessionStorage.removeItem('astricut.lineResume');
+    acknowledged = -1;
+    markLive(-1);
     notice = '';
     sessionStorage.removeItem('astricut.finished');
     showProgress();
     pending = null;
     const request = Symbol();
+    const context = lead.length ? { resumeId: crypto.randomUUID() } : {};
     loadingJob = request;
     render();
-    cmd('gcode:load', { name: file.name }, file.text, {}, (err) => {
+    cmd('gcode:load', { name: jobName }, [...lead, ...source.slice(index)].join('\n'), context, (err) => {
         if (loadingJob !== request) return;
         loadingJob = null;
         render();
@@ -955,9 +1073,14 @@ $('run').onclick = () => {
             render();
             return;
         }
-        if (available() && !programBlocker()) cmd('gcode:start');
+        const sameSetup = origin === JSON.stringify(status.wco) && wcs === modal.wcs;
+        if (!$('run').disabled && available() &&
+            (!lead.length || (selected === index && !linePlan().error && sameSetup))) {
+            if (lead.length) cmd('gcode:start', context);
+            else cmd('gcode:start');
+        }
     });
-};
+}
 $('mdi').onsubmit = (e) => {
     e.preventDefault();
     if (!$('send').disabled && $('command').value.trim()) {
@@ -1533,9 +1656,10 @@ document.querySelectorAll('[data-override]').forEach(
             if (!el.disabled) cmd(el.dataset.override, Number(el.value));
         }),
 );
-socket.on('command:refused', (verb) => {
+socket.on('command:refused', (verb, reason) => {
+    if (verb === 'gcode:load') loadingJob = null;
     if (probe || pending || homing) invalidateSetup('Command refused');
-    notice = 'Command refused: ' + verb;
+    notice = reason || 'Command refused: ' + verb;
     jogging = null;
     leave();
     render();
@@ -1597,6 +1721,10 @@ renderDimensions();
 loadProgram()
     .then((stored) => {
         setFile(stored);
+        const saved = JSON.parse(sessionStorage.getItem('astricut.lineResume') || 'null');
+        if (saved && stored?.name === saved[0] && Number.isInteger(saved[1]) &&
+            saved[1] >= 0 && saved[1] < source.length && Number.isInteger(saved[2]) && saved[2] > 0 && saved[2] < 32)
+            mapJob(saved[1], saved[2]);
         draw();
     })
     .catch((err) => log('Could not restore the program: ' + err.message))

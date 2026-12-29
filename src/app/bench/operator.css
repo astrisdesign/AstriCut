@@ -731,3 +731,14 @@ header.settings-host,
     outline: 2px solid white;
     background: #3a594d;
 }
+
+.program-tabs, .program-actions { display:flex; align-items:center; gap:.45rem; padding:.35rem .5rem; }
+.program-tabs button[aria-pressed=true] { border-color:#f0aa77; color:#ffcca5; }
+#traffic-body, #program-body { display:flex; flex-direction:column; flex:1; min-width:0; }
+#traffic-body[hidden], #program-body[hidden] { display:none; }
+details[data-panel="traffic"]:not([open]) .controller-open,
+details[data-panel="traffic"][open] .controller-closed,
+details[data-panel="traffic"][open]:has(#program-tab[aria-pressed=true]) #clear { display:none; }
+#program-lines { flex:1; width:100%; min-height:7rem; overflow:auto; font: 13px/1.5 monospace; white-space:pre; }
+#program-lines option { padding:.15rem .4rem; }
+#program-lines option.live { color:#ffbf91; font-weight:bold; }
