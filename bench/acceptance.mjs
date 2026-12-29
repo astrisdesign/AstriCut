@@ -138,6 +138,7 @@ try {
             const page = packaged ? packaged.page : await browser.newPage({ viewport: { width: 800, height: 630 } });
             page.setDefaultTimeout(7500);
             const errors = [];
+            let result;
             page.on('pageerror', (e) => errors.push(e.message));
             const job = () => page.locator('#job').innerText();
             const moves = () =>
@@ -181,7 +182,8 @@ try {
                         (await page.locator('#machine').innerText()) === (name === 'homing lock' ? 'Alarm' : 'Idle'),
                     'connected',
                 );
-                await delay(700);
+                // Start must work as soon as it is offered.
+                if (name !== 'clean') await delay(700);
                 if (name === 'display units') {
                     await displayUnitsCase(page, sim, machineFile);
                 } else if (name === 'shapeoko setup') {
@@ -401,17 +403,17 @@ try {
                     }
                 }
                 assert.deepEqual(errors, []);
-                results.push([round, name, 'PASS']);
+                result = [round, name, 'PASS'];
             } catch (e) {
-                results.push([
+                result = [
                     round,
                     name,
                     'FAIL',
-                    e.message.slice(0, 300),
+                    e.message.slice(0, 300) + (/[\w-]+\.mjs:\d+/.exec(e.stack?.slice(e.message.length)) || ''),
                     await job().catch(() => ''),
                     sim.trace.lines.slice(-4),
                     errors,
-                ]);
+                ];
             } finally {
                 if (packaged) await packaged.close();
                 else {
@@ -420,7 +422,9 @@ try {
                     await sim.close();
                 }
             }
-            console.log(JSON.stringify(results.at(-1)));
+            // Other workers finish in between, so report this case's own result.
+            results.push(result);
+            console.log(JSON.stringify(result));
         }
     }
 } finally {

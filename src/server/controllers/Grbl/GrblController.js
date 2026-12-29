@@ -791,7 +791,8 @@ class GrblController {
 			}
 
 			// Show a new machine state at once. Positions can wait for the timer.
-			if (this.jogTimer || res.activeState !== _.get(this.state, "status.activeState")) {
+			// While connecting, wait until the settings are in as well.
+			if (this.jogTimer || (this.settings?.settings && res.activeState !== _.get(this.state, "status.activeState"))) {
 				this.state = this.runner.state;
 				this.emit("controller:state", GRBL, this.state);
 			}
@@ -1337,7 +1338,8 @@ class GrblController {
 		// Positions are raw firmware values - convert to mm if firmware is
 		// configured to report in inches ($13=1), to keep macro variables
 		// consistent with mm regardless of firmware reporting units.
-		const { $13 } = this.settings.settings;
+		// The settings read last. this.settings follows only on the next timer tick.
+		const { $13 } = this.runner.settings?.settings ?? {};
 		const isReportingInches = $13 === "1";
 		const toMachineUnits = (val) => {
 			const num = Number(val) || 0;
