@@ -400,6 +400,12 @@ export async function keyCase(page, sim) {
     const { wait, until, settled, home, tap, jogs } = tools(page, sim);
     const wrote = (line) => sim.trace.lines.filter((l) => l === line).length;
     await home();
+    // Tooltips name the hotkey.
+    for (const [selector, title] of [['#home', 'Home all axes\nHotkey: Home'], ['.axis [data-zero="X"]', 'Zero X\nHotkey: X'],
+        ['[data-jog="X−"]', 'Jog X−\nHotkey: Left'], ['[data-jog="Z−"]', 'Jog Z−\nHotkey: - or PageDown'],
+        ['#jog-mode', 'Switch to step jogging\nHotkey: J'], ['#spindle-toggle', 'Turn the spindle on\nHotkey: Shift+Alt+S'],
+        ['#jog-speed', 'Jog step and speed\nHotkeys: 1, 2, 3, 4'], ['#run', 'Start']])
+        assert.equal(await page.locator(selector).getAttribute('title'), title);
     await page.keyboard.press('j');
     // Move clear of the home corner so every direction has room.
     await page.keyboard.press('4');
@@ -520,6 +526,20 @@ export async function spindleCase(page, sim) {
     await settled();
     await spindle('On');
     assert.equal(wrote('M5'), 0);
+    // Space right after starting it, before the controller has reported any speed.
+    await toggle.click();
+    await until(() => wrote('M5') === 1, 'button stops the spindle');
+    await spindle('Off');
+    await settled();
+    await page.keyboard.press('Shift+Alt+KeyS');
+    await until(() => wrote('S12000 M3') === 2, 'started again');
+    await page.keyboard.press('Space');
+    await until(() => wrote('M5') === 2, 'Space at once stops the spindle');
+    await spindle('Off');
+    await settled();
+    await toggle.click();
+    await spindle('On');
+    const offs = wrote('M5');
     await rpm.fill('15000');
     await page.keyboard.press('Enter');
     await until(() => wrote('S15000 M3') === 1, 'speed change');
@@ -528,7 +548,7 @@ export async function spindleCase(page, sim) {
     await until(() => jogs().length === 2, 'jog with the spindle on');
     await rpm.focus();
     await page.keyboard.press('Space');
-    await until(() => wrote('M5') === 1, 'Space stops the spindle');
+    await until(() => wrote('M5') === offs + 1, 'Space stops the spindle');
     await page.keyboard.up('ArrowLeft');
     await spindle('Off');
     await settled();

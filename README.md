@@ -49,6 +49,8 @@ In a prompt, Enter confirms and Escape cancels. In continuous mode the machine m
 
 Jogging works whenever the controller is connected and no program, homing or probing is moving the machine. No fault, alarm or missing home position blocks it: if the controller is locked after an alarm, the first jog unlocks it.
 
+Hover over a control to see its hotkey.
+
 **Spindle RPM** takes a speed up to the controller's maximum (`$30`), and the button beside it turns the spindle on and off. **On** and **Off** show the speed the controller commands, not a measured speed. A new speed applies at once while the spindle is on. Pausing a job stops the spindle once the motion has stopped. **Resume** starts the spindle, waits 5 seconds, then continues the job. A pause from the pendant does not stop the spindle.
 
 Open **Controller → Program** to follow the loaded file. **Executing line** uses the controller's line report when it matches a unique N number. **Acknowledged line** shows how far the controller has accepted the file. Buffered motion can still be running. Click a row or use the arrow keys to select a starting line. **Follow live** releases the selection.
