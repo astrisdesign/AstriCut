@@ -8,7 +8,8 @@ module.exports = {
     files: [
         'package.json',
         { from: 'output', to: '.', filter: ['server-cli.js', 'config/**/*', 'renderer/**/*', 'i18n/**/*', 'views/**/*', 'server/**/*'] },
-        { from: 'bench', to: '.', filter: ['grbl.mjs', 'window.cjs'] },
+        { from: 'bench', to: '.', filter: ['window.cjs'] },
+        { from: 'emulator', to: 'emulator', filter: ['grblsim.js', 'simulator.mjs'] },
         'LICENSE', 'COPYING', 'THIRD-PARTY-NOTICES',
         // Source maps are a third of the files and are never read at run time.
         '!**/*.map',

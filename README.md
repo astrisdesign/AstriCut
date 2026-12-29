@@ -72,14 +72,14 @@ Edit `src/app/bench/operator.css` for the skin, `src/app/index.html` for layout,
 
 `.\build.cmd -Test` runs the unit tests, then 18 simulator cases twice against the packaged app, four at a time, each with its own ports and profile. A failure exits nonzero and prints the case, the job state and the last controller lines. To run some cases once: `ONLY`, `ROUNDS` and `WORKERS` are environment variables of `bench/acceptance.mjs`, and `ASTRICUT_PACKAGE_EXE` names the app.
 
-The simulator reads its Grbl settings from the simulator profile, times jogs at their real feed, stays silent while homing, and can start in the power-up homing lock.
+The simulator is an emulator of a Shapeoko 5 Pro, built from measurements on the machine: its Grbl settings, BitSetter trip and overtravel, feed hold and jog-cancel deceleration, silent homing and reset behaviour. The app, the development launchers and the test cases all use it, and it also runs on its own for other senders. See [emulator/README.md](emulator/README.md).
 
 On Linux, install the dependencies with Yarn 1.22.22 and Node 24.21.0, build, then run the same cases from source:
 
 ```bash
 bench/node_modules/.bin/playwright-core install chromium
 node bench/acceptance.mjs
-node --test bench/jog.test.mjs bench/program-checks.test.mjs
+node --test bench/jog.test.mjs bench/program-checks.test.mjs emulator/grblsim.test.mjs
 yarn test --runInBand
 ```
 
@@ -89,7 +89,7 @@ yarn test --runInBand
 
 ## Provenance and scope
 
-Modified from Sienci Labs’ gSender v1.6.6, commit `45eedd4b51e7f81df8c9fa4ba47adfaef20e275e`. Astris Design adapted the operator view, launcher and simulator bench in December 2026. The software is GPL-3.0-only. See LICENSE, COPYING and THIRD-PARTY-NOTICES for gSender and CNCjs attribution. The dark palette follows the observed AstriSense Pro view. The AstriCut mark adapts the folded triangle from Astris Design’s AstrisLogo.png (Astris Internal), with two cut marks. Firmware binaries, vendor artwork, the tool mesh and private Astris assets are excluded.
+Modified from Sienci Labs’ gSender v1.6.6, commit `45eedd4b51e7f81df8c9fa4ba47adfaef20e275e`. Astris Design adapted the operator view, launcher and simulator bench, and wrote the emulator, in December 2026. The software is GPL-3.0-only. See LICENSE, COPYING and THIRD-PARTY-NOTICES for gSender and CNCjs attribution. The dark palette follows the observed AstriSense Pro view. The AstriCut mark adapts the folded triangle from Astris Design’s AstrisLogo.png (Astris Internal), with two cut marks. Firmware binaries, vendor artwork, the tool mesh and private Astris assets are excluded.
 
 This build is tested against the simulated Grbl workflow. grblHAL is not supported. PLAN.md is the original development plan, kept for its reasoning; this file describes the current state.
 
@@ -99,7 +99,7 @@ The bar under the toolpath holds **Start**/**Pause**, **Stop**, the work system 
 
 **Tool offset** is the active work Z zero minus the machine Z where the BitSetter trips. The machine profile holds the setter's position. To change it, home, open Tool offset settings, and record the position above the setter or type it. The cycle retracts to machine Z −5 mm or keeps its current height when already above clearance. It then traverses to the saved XY and approaches Z −15 mm. A shallower saved Z raises the approach and, when needed, the clearance. The controller must report Idle at the expected coordinates before each descent. The fast probe seeks at 800 mm/min to a limit of machine Z −155 mm. Once contact is confirmed it backs off 6 mm, verifies release, and probes again at 200 mm/min. The slow pass travels up to 7.3 mm and uses the same machine Z limit. Only its confirmed trip sets the measured offset. Probing temporarily selects G21 and restores G20 after measurement or after writing the updated work zero when the preceding job used inches. For a tool change, switch off the physical VFD and verify the probe circuit. Use **Update Tool** after the change: it probes the new tool and sets work Z zero to the new trip plus the stored offset, so the new tip reaches the same plane at Z 0. The offset is then recomputed against the corrected zero, so successive changes keep the plane. The field takes a typed offset. A solid green border means measured after the most recent Z zero; a dashed orange border means it was typed, or Z was zeroed or changed since, and **Update Tool** asks before using it. A probe failure, reset or disconnect writes no work Z. Use separate single-tool files. Embedded M6 jobs require splitting before Start.
 
-The simulator has a 1 mm radius switch at the profile's setter position, with a trip at Z −103.5 mm. Automatic in-file tool changes are not supported.
+The simulated BitSetter trips at machine Z −144.144 mm within 10 mm of X −1.5, Y −1221.5, as measured. Moves run in real time; see [emulator/README.md](emulator/README.md) to speed them up. Automatic in-file tool changes are not supported.
 
 Open `fixtures/terraces.nc` for a nonplanar preview. Drag to orbit, Shift-drag to pan, scroll to zoom, and Fit to recenter. Thick orange lines are remaining cuts, thin lines are completed cuts, and dashed lines are rapid moves. The file row shows the current line and percent complete. [Desktop workstation](docs/screenshots/workstation-1440.png) · [Compact workstation](docs/screenshots/workstation-800.png).
 

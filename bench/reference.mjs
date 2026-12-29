@@ -6,13 +6,12 @@ import { once } from 'node:events';
 import path from 'node:path';
 import os from 'node:os';
 import { io } from 'socket.io-client';
-import { simulator } from './grbl.mjs';
+import { simulator } from '../emulator/simulator.mjs';
 const installed = process.argv.includes('--installed');
 const dir = await mkdtemp(path.join(os.tmpdir(), 'astricut-reference-'));
 const port = installed ? 9237 : 9236,
     apiPort = 8116;
-const sim = simulator({ port, delay: 18 });
-await once(sim.server, 'listening');
+const sim = await simulator({ port, speed: 10 });
 const url = 'http://127.0.0.1:' + apiPort,
     host = '127.0.0.1';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

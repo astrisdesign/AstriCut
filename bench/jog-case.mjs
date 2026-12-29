@@ -416,10 +416,10 @@ export async function spindleCase(page, sim) {
     await mdi('G10 L20 P0 Z50');
     await home();
     await page.locator('#file').setInputFiles({ name: 'cut.nc', mimeType: 'text/plain', buffer: Buffer.from(
-        'G21 G90 G55\nS10000 M3\nG4 P5\n' + Array.from({ length: 400 }, (_, i) => 'G1 X-' + (i + 2) + ' F900').join('\n')) });
+        'G21 G90 G55\nS10000 M3\nG4 P1\n' + Array.from({ length: 400 }, (_, i) => 'G1 X-' + (i + 2) + ' F900').join('\n')) });
     await until(async () => (await page.locator('#name').innerText()).includes('cut.nc') && await run.isEnabled(), 'ready to start');
     await run.click();
-    await until(() => moves() > 3, 'cutting');
+    await until(() => sim.trace.acked.some((l) => l.startsWith('G1 X')), 'cutting');
     await spindle('On');
     assert.equal(await rpm.inputValue(), '10000');
     assert(await toggle.isDisabled());

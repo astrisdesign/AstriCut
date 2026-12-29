@@ -246,10 +246,10 @@ export async function setupCase(page, sim, sensor, machineFile) {
         await waitText('units', 'G20');
         assert(sim.trace.lines.lastIndexOf('G20') > sim.trace.lines.lastIndexOf(writes().at(-1)));
         assert.equal(writes().length, count + 1);
-        assert.equal(writes().at(-1), 'G10 L20 P0 Z-102.040');
+        assert.equal(writes().at(-1), 'G10 L20 P0 Z-102.162');
         if (trip === -154.8)
-            assert(sim.trace.lines.includes('G91 G38.2 Z-6.160 F200'));
-        await waitText('wz', '-102.040');
+            assert(sim.trace.lines.includes('G91 G38.2 Z-6.000 F200'));
+        await waitText('wz', '-102.162');
         assert.equal(await offset(), '102.000');
         assert.equal(await border(), 'fresh');
     }
@@ -261,13 +261,13 @@ export async function setupCase(page, sim, sensor, machineFile) {
     // Zeroing Z makes the offset stale; measuring again makes it fresh.
     await click('[data-zero="Z"]');
     await waitText('wz', '0.000');
-    await settle(() => Math.abs(zero() + 100.7) < 0.001, 'Z zeroed');
+    await settle(() => Math.abs(zero() + 100.822) < 0.001, 'Z zeroed');
     assert.equal(await border(), 'stale');
     await waitText('tool-state', 'Stale');
     count = writes().length;
     await measure('measure');
     await waitText('probe-note', 'Offset measured');
-    assert.equal(await offset(), '2.500');
+    assert.equal(await offset(), '2.378');
     assert.equal(await border(), 'fresh');
     assert.equal(writes().length, count);
     await shots('tool-fresh');
@@ -324,7 +324,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
         'G53 G0 X-1.5 Y-1.5',
         'G53 G0 Z-1.5',
         'G91 G38.2 Z-153.500 F800',
-        'G53 G0 Z-97.040',
+        'G53 G0 Z-97.719',
         'G91 G38.2 Z-7.300 F200',
     ]);
     // A failed probe writes no work Z.

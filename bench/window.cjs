@@ -1,5 +1,4 @@
 const { app, BrowserWindow } = require('electron');
-const { once } = require('node:events');
 const path = require('node:path');
 
 app.setName('AstriCut');
@@ -19,7 +18,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     app.whenReady().then(async () => {
         if (app.isPackaged) {
-            const { simulator } = await import('./grbl.mjs');
+            const { simulator } = await import('./emulator/simulator.mjs');
             const test = process.env.ASTRICUT_TEST_PROFILE && process.env.ASTRICUT_SIM_CASE;
             const options = test ? JSON.parse(test) : {};
             if (test) {
@@ -28,8 +27,7 @@ if (!app.requestSingleInstanceLock()) {
                     get: (_, key) => JSON.parse(require('node:fs').readFileSync(sensorFile, 'utf8'))[key],
                 });
             }
-            const sim = simulator({ ...options, record: !!test });
-            await once(sim.server, 'listening');
+            const sim = await simulator({ ...options, record: !!test });
             const start = require('./server-cli.js');
             const startApi = () => start({
                 host: '127.0.0.1', port, backlog: 511, mount: [],
