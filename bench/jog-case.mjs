@@ -118,6 +118,80 @@ export async function jogCase(page, sim, sensor) {
     count = jogs().length;
     for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
     await until(() => jogs().length === count + 4, 'four steps');
+    await settled();
+    await goToCase(page, sim, tools(page, sim));
+    await panelCase(page);
+}
+
+async function goToCase(page, sim, { wait, until, jogs, cancels, settled }) {
+    const job = () => page.locator('#job').innerText();
+    const fill = async (values) => {
+        for (const axis of ['x', 'y', 'z']) await page.locator('#goto-' + axis).fill(values[axis] || '');
+    };
+    const go = async (values) => {
+        const before = jogs().length;
+        await fill(values);
+        await page.locator('#go').click();
+        await wait(300);
+        await sim.refresh?.();
+        return jogs().slice(before);
+    };
+    await page.locator('#jog-speed').selectOption('Rapid');
+    assert.deepEqual(await go({ x: '-20', y: '-30', z: '-20' }), ['$J=G53 G90 G21 X-20.000 Y-30.000 F' + jogs().at(-2).split('F')[1], '$J=G53 G90 G21 Z-20.000 F3000']);
+    await settled();
+    assert.match(await page.locator('#position').innerText(), /X -20\.000 +Y -30\.000 +Z -20\.000/);
+    // Work coordinates: zero here, then return to a work position with Z rising first.
+    await page.locator('[data-zero="XYZ"]').click();
+    await until(async () => (await page.locator('#wx').innerText()) === '0.000', 'zeroed');
+    const back = await go({ x: '-5', z: '4.5' });
+    assert.equal(back.join(), '$J=G53 G90 G21 Z-15.500 F3000,$J=G53 G90 G21 X-25.000 F5000');
+    await settled();
+    // Entries follow the display units, and blank axes stay still.
+    await fill({ x: '25.4' });
+    await page.locator('#display-units').click();
+    assert.equal(await page.locator('#goto-x').inputValue(), '1');
+    assert.match(await page.locator('#goto small').innerText(), /G54 work position \(in\)/);
+    assert.deepEqual(await go({ y: '-1' }), ['$J=G53 G90 G21 Y-55.400 F5000']);
+    await settled();
+    await page.locator('#display-units').click();
+    // Nothing moves for a bad, missing or unreachable entry.
+    for (const [values, reason] of [[{}, /enter X, Y or Z/], [{ x: '1', y: '2x' }, /Y must be a number/],
+        [{ x: '30' }, /X must be between -1217\.000 and 18\.500 mm/], [{ y: '-25.4' }, /already there/]]) {
+        assert.deepEqual(await go(values), []);
+        assert.match(await job(), reason);
+    }
+    // The button cancels a move in progress. Jog keys wait for it.
+    await page.locator('#jog-speed').selectOption('Normal');
+    const count = cancels();
+    assert.equal((await go({ x: '-600' })).length, 1);
+    assert.equal(await page.locator('#go').innerText(), 'Cancel');
+    await page.keyboard.press('ArrowUp');
+    await wait(200);
+    await sim.refresh?.();
+    assert(jogs().at(-1).includes('X-620.000'));
+    await page.locator('#go').click();
+    await until(() => cancels() === count + 1, 'Go To cancelled');
+    await settled();
+    assert.equal(await page.locator('#go').innerText(), 'Go');
+}
+
+async function panelCase(page) {
+    const panels = { 'Tool offset': '#offset', Connection: '#connect', 'Controller traffic': '#log' };
+    for (const [name, content] of Object.entries(panels)) {
+        const heading = page.locator('summary', { hasText: name });
+        await heading.click({ position: { x: 20, y: 10 } });
+        await page.locator(content).waitFor({ state: 'hidden' });
+    }
+    // Clear works without opening the panel, and the choice is remembered.
+    await page.locator('#clear').click();
+    assert(!(await page.locator('#log').isVisible()));
+    await page.reload();
+    await page.locator('#machine').waitFor();
+    for (const [name, content] of Object.entries(panels)) {
+        assert(!(await page.locator(content).isVisible()), name + ' stays collapsed');
+        await page.locator('summary', { hasText: name }).click({ position: { x: 20, y: 10 } });
+        await page.locator(content).waitFor();
+    }
 }
 
 export async function keyCase(page, sim) {
@@ -178,7 +252,7 @@ export async function keyCase(page, sim) {
     await wait(200);
     await sim.refresh?.();
     assert.equal(wrote('$H'), homes);
-    await page.locator('#keys-tab').click();
+    await page.locator('summary:text("Key bindings")').click();
     assert.match(await page.locator('#key-help').innerText(), /Jog speed: Micro/);
     await settled();
 }

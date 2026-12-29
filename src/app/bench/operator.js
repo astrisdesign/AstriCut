@@ -2,7 +2,7 @@ import { io } from 'socket.io-client';
 import { viewer, drawPreview } from './preview.js';
 import { inspectProgram, startIssue } from './program-checks.mjs';
 import { loadProgram, saveProgram } from './file-store.js';
-import { AXES, holdTarget, jogFeed, stepMove, words } from './jog.mjs';
+import { AXES, goToMoves, holdTarget, jogFeed, stepMove, words } from './jog.mjs';
 const $ = (id) => document.getElementById(id);
 const host = '127.0.0.1',
     socket = io({ transports: ['websocket'] });
@@ -52,7 +52,7 @@ const readyForMotion = () =>
     !homing;
 const available = () => readyForMotion() && !jogging;
 const canJog = () =>
-    Boolean(speed) && !pending && !$('ask').open &&
+    Boolean(speed) && !pending && !$('ask').open && !jogging?.goTo &&
     (available() ||
         (jogging && !jogging.stopping && !jogging.held && connected && !running() &&
             !statusStale && !fault && !probe && ['Idle', 'Jog'].includes(machine)));
@@ -119,11 +119,11 @@ const pages = [
     ['Machine status', '.strip'],
     ['Toolpath', 'article'],
     ['Machine controls', '.bar'],
-    ['Connection', 'aside section:nth-child(1)'],
-    ['Jog', 'aside section:nth-child(2)'],
+    ['Jog', '#jog'],
     ['Tool offset', '#tool'],
-    ['Job overrides', 'aside section:nth-child(4)'],
-    ['Controller traffic', '.console'],
+    ['Job overrides', '#overrides'],
+    ['Connection', '#connection'],
+    ['Controller traffic', '#traffic'],
 ];
 function showPage(name) {
     $('page').value = name;
@@ -338,6 +338,9 @@ function render() {
     // Stay enabled through a jog, or the browser drops the button release.
     for (const el of document.querySelectorAll('[data-jog]'))
         el.disabled = !(canJog() || jogging) || (el.dataset.jog === 'Z−' && probeContact);
+    $('goto-wcs').textContent = $('wcs').value;
+    $('go').textContent = jogging?.goTo ? 'Cancel' : 'Go';
+    $('go').disabled = !jogging?.goTo && !available();
     for (const el of document.querySelectorAll('[data-probe]')) {
         const blocked = probeBlocker(el.dataset.probe);
         el.disabled = Boolean(blocked);
@@ -1120,6 +1123,50 @@ function holdJog() {
     clearInterval(aliveTimer);
     aliveTimer = setInterval(() => cmd('jog:alive'), 150);
 }
+// Go To: a typed work position, sent in machine coordinates like a held jog.
+for (const axis of AXES) {
+    const id = 'goto-' + axis;
+    $(id).oninput = () => {
+        const text = $(id).value.trim();
+        drafts[id] = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text) ? Number(text) * factor() : NaN;
+    };
+}
+function goTo() {
+    if (!canJog() || jogging) return;
+    const refuse = (text) => {
+        notice = 'Go To: ' + text;
+        render();
+    };
+    const entered = AXES.filter((axis) => $('goto-' + axis).value.trim());
+    if (!entered.length) return refuse('enter X, Y or Z. A blank axis stays where it is.');
+    if (!referenced) return refuse('home the machine first.');
+    const from = position(), target = {};
+    for (const axis of entered) {
+        const name = axis.toUpperCase(), work = drafts['goto-' + axis], zero = Number(status.wco?.[axis]);
+        if (!Number.isFinite(work)) return refuse(name + ' must be a number.');
+        if (!Number.isFinite(zero) || !Number.isFinite(from[axis])) return refuse('no position yet.');
+        const [low, high] = machineProfile.travel[axis];
+        // A position read off the screen is rounded, so allow for that at the limits.
+        if (work + zero < low - 0.005 || work + zero > high + 0.005)
+            return refuse(name + ' must be between ' + dim(low - zero) + ' and ' + dim(high - zero) + ' ' + unit() + '.');
+        target[axis] = Math.min(high, Math.max(low, work + zero));
+    }
+    const moves = goToMoves(from, target).map(({ target, vector }) => ({ target, vector, feed: feedFor(vector) }));
+    if (moves.some(({ feed }) => !feed)) return;
+    if (!moves.length) return refuse('already there.');
+    if (probeContact && moves.some(({ vector }) => vector.z < 0)) return refuse('probe contact. Raise Z first.');
+    for (const { target, vector, feed } of moves)
+        sendJog(vector, target, '$J=G53 G90 G21 ' + words(target) + ' F' + feed, false);
+    jogging.goTo = true;
+    render();
+}
+$('goto').onsubmit = (e) => {
+    e.preventDefault();
+    if (jogging?.goTo) cancel();
+    else goTo();
+    // Focus in a field would swallow the next jog key.
+    if (jogging) document.activeElement?.blur();
+};
 function restartJog() {
     // Fingers rarely lift together: after a tap, the remaining key must be held anew.
     const moving = jogging?.held;
@@ -1292,12 +1339,9 @@ loadProgram()
     });
 render();
 
-for (const tab of ['connection', 'keys']) {
-    $(tab + '-tab').onclick = () => {
-        const keys = tab === 'keys';
-        $('key-help').hidden = !keys;
-        $('connection-panel').hidden = keys;
-        $('keys-tab').setAttribute('aria-pressed', String(keys));
-        $('connection-tab').setAttribute('aria-pressed', String(!keys));
-    };
+// Panels stay open or collapsed as they were left.
+for (const panel of document.querySelectorAll('[data-panel]')) {
+    const key = 'astricut.panel.' + panel.dataset.panel, saved = localStorage.getItem(key);
+    if (saved) panel.open = saved === 'open';
+    panel.ontoggle = () => localStorage.setItem(key, panel.open ? 'open' : 'closed');
 }

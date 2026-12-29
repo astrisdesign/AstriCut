@@ -44,6 +44,8 @@ AstriCut connects only to addresses on this computer, and only to those in a mac
 
 In a prompt, Enter confirms and Escape cancels. Tap a jog key for one step, or hold it to keep moving until you let go. Holding needs a homed machine, because the jog ends at the travel limits; before homing, each press moves one step. The on-screen jog buttons work the same way. A held jog also stops if the window loses focus or stops responding, or if AstriCut exits.
 
+**Go To** in the Jog panel moves to a typed position in the selected work system, in the display units. A blank axis stays where it is. It needs a homed machine, uses the selected jog speed, and refuses a position outside the travel. Z rises before X and Y move, and lowers after them. While it moves, **Go** becomes **Cancel**. Like a jog, it also stops if the window loses focus.
+
 | Jog speed | Step | Feed |
 |---|---|---|
 | Micro | 0.001 in | 2 in/min |

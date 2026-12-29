@@ -39,4 +39,17 @@ export function holdTarget(position, vector, travel) {
     return Object.fromEntries(Object.keys(room).map((axis) => [axis, round(position[axis] + distance * vector[axis])]));
 }
 
+// Go To in up to two straight moves: Z rises before X and Y travel, and lowers after.
+export function goToMoves(from, target) {
+    const moves = [['x', 'y'], ['z']].map((axes) => {
+        const moving = axes.filter((axis) => axis in target && round(target[axis]) !== round(from[axis]));
+        return {
+            target: Object.fromEntries(moving.map((axis) => [axis, round(target[axis])])),
+            vector: Object.fromEntries(moving.map((axis) => [axis, target[axis] - from[axis]])),
+        };
+    });
+    if (moves[1].vector.z > 0) moves.reverse();
+    return moves.filter(({ vector }) => Object.keys(vector).length);
+}
+
 export const words = (move) => Object.entries(move).map(([axis, value]) => axis.toUpperCase() + value.toFixed(3)).join(' ');

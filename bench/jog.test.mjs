@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { holdTarget, jogFeed, stepMove, words } from '../src/app/bench/jog.mjs';
+import { goToMoves, holdTarget, jogFeed, stepMove, words } from '../src/app/bench/jog.mjs';
 
 const rates = { x: 5000, y: 5000, z: 3000 };
 const travel = { x: [-1237, -1.5], y: [-1237, -1.5], z: [-155, -1.5] };
@@ -29,4 +29,12 @@ test('held jogs run at 45 degrees to the first limit', () => {
     assert.deepEqual(holdTarget(at, { z: -1 }, travel), { z: -155 });
     assert.deepEqual(holdTarget({ ...at, x: -1.5 }, { x: 1, y: 1 }, travel), { y: -1.5 });
     assert.deepEqual(holdTarget({ ...at, x: -1.5 }, { x: 1 }, travel), {});
+});
+
+test('Go To raises Z before X and Y travel and lowers it after', () => {
+    const lines = (target) => goToMoves(at, target).map((move) => words(move.target));
+    assert.deepEqual(lines({ x: -90, y: -210, z: -10 }), ['Z-10.000', 'X-90.000 Y-210.000']);
+    assert.deepEqual(lines({ x: -90, z: -60 }), ['X-90.000', 'Z-60.000']);
+    assert.deepEqual(lines({ x: -100, y: -200.0001 }), []);
+    assert.deepEqual(goToMoves(at, { y: -210 })[0].vector, { y: -10 });
 });

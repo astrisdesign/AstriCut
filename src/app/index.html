@@ -84,19 +84,7 @@
         </section>
       </article>
       <aside>
-        <section>
-          <nav aria-label="Connection panel">
-            <button id="connection-tab" aria-pressed="true">Connection</button
-            ><button id="keys-tab" aria-pressed="false">Key bindings</button>
-          </nav>
-          <div id="key-help" class="pad" hidden>
-          </div>
-          <div id="connection-panel" class="pad">
-            <label>Machine <select id="machine-profile"></select></label>
-            <div>Grbl 1.1 · <code id="endpoint">—</code></div><button id="connect">Connect</button>
-          </div>
-        </section>
-        <section>
+        <section id="jog">
           <h2>
             Jog
             <small id="jog-info"></small>
@@ -106,29 +94,42 @@
             ><button data-jog="Y−">Y−</button><button data-jog="Y+">Y+</button
             ><button data-jog="Z−">Z−</button><button data-jog="Z+">Z+</button>
           </div>
+          <form id="goto" autocomplete="off">
+            <small>Go To · <span id="goto-wcs">G54</span> work position (<span data-unit>mm</span>)</small>
+            <input id="goto-x" inputmode="decimal" placeholder="X" aria-label="Go To X"
+            ><input id="goto-y" inputmode="decimal" placeholder="Y" aria-label="Go To Y"
+            ><input id="goto-z" inputmode="decimal" placeholder="Z" aria-label="Go To Z"
+            ><button id="go" disabled>Go</button>
+          </form>
+          <details data-panel="keys">
+            <summary>Key bindings</summary>
+            <div id="key-help" class="pad"></div>
+          </details>
         </section>
         <section id="tool">
-          <h2>Tool offset</h2>
-          <div class="pad">
-            <label class="axis offset" id="offset-field"
-              ><span>Z</span
-              ><input
-                id="offset" title="Offset must be a number within ±300 mm"
-                inputmode="decimal"
-                autocomplete="off"
-                aria-label="Tool offset (mm)"
-                placeholder="—"
-              ></label
-            ><small id="tool-state"></small>
-            <div class="row">
-              <button data-probe="measure">Measure Offset</button
-              ><button data-probe="update">Update Tool</button>
+          <details data-panel="tool" open>
+            <summary>Tool offset</summary>
+            <div class="pad">
+              <label class="axis offset" id="offset-field"
+                ><span>Z</span
+                ><input
+                  id="offset" title="Offset must be a number within ±300 mm"
+                  inputmode="decimal"
+                  autocomplete="off"
+                  aria-label="Tool offset (mm)"
+                  placeholder="—"
+                ></label
+              ><small id="tool-state"></small>
+              <div class="row">
+                <button data-probe="measure">Measure Offset</button
+                ><button data-probe="update">Update Tool</button>
+              </div>
+              <small id="probe-note"></small>
             </div>
-            <small id="probe-note"></small>
-          </div>
+          </details>
         </section>
-        <section>
-          <details>
+        <section id="overrides">
+          <details data-panel="overrides">
             <summary>Job overrides</summary>
             <div class="row">
               <label
@@ -157,19 +158,32 @@
             </div>
           </details>
         </section>
-        <section class="console">
-          <h2>Controller traffic <button id="clear">Clear</button></h2>
-          <button id="error-detail" hidden></button
-          ><code id="source-line" hidden></code>
-          <pre id="log" aria-live="off"></pre>
-          <form id="mdi">
-            <input
-              id="command"
-              aria-label="Manual command"
-              placeholder="MDI command"
-              disabled
-            ><button id="send" disabled>Send</button>
-          </form>
+        <section class="link">
+          <div id="connection">
+            <details data-panel="connection" open>
+              <summary>Connection</summary>
+              <div class="pad">
+                <label>Machine <select id="machine-profile"></select></label>
+                <div>Grbl 1.1 · <code id="endpoint">—</code></div><button id="connect">Connect</button>
+              </div>
+            </details>
+          </div>
+          <div id="traffic">
+            <details data-panel="traffic" open>
+              <summary>Controller traffic <button id="clear">Clear</button></summary>
+              <button id="error-detail" hidden></button
+              ><code id="source-line" hidden></code>
+              <pre id="log" aria-live="off"></pre>
+              <form id="mdi">
+                <input
+                  id="command"
+                  aria-label="Manual command"
+                  placeholder="MDI command"
+                  disabled
+                ><button id="send" disabled>Send</button>
+              </form>
+            </details>
+          </div>
         </section>
       </aside>
     </main>
