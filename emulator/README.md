@@ -67,6 +67,6 @@ Grbl 1.1 behaviour:
 - `M6` reaching the controller returns `error:20`; the sender must intercept it. `T` words are stored only. The physical bit changes only through the `bit` control or `--tools`.
 - Unsupported G/M codes and words return `error:20` and are logged as `UNSUPPORTED`. `%` returns `error:1`. Units (`G20`/`G21`) persist across programs as in Grbl, until a reset.
 - Every axis is limited to its maximum rate (`$110`-`$112`).
-- The spindle stop override (`0x9E`) turns the spindle off and on in `Hold:0`. This is standard Grbl and has not been tried on the machine.
+- The spindle stop override (`0x9E`) turns the spindle off and on in `Hold:0`. Turning it on again sends `[MSG:Restoring spindle]` (3 of 3 on the machine, 2026-12-29).
 
 Not simulated: arcs (straight line to endpoint), acceleration at the start of a move or between moves, real homing time (2 to 39 s on the machine, depending on the distance), spindle spin-up, limit switches, door, EEPROM persistence across restarts. After an injected `ALARM:1` lines wait for a reset, as in Grbl, but status reports continue.

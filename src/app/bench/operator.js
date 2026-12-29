@@ -90,7 +90,8 @@ function renderCoordinates() {
     if (status.wpos) {
         for (const axis of AXES)
             if (document.activeElement !== $('w' + axis))
-                $('w' + axis).value = dim((showMachine ? status.mpos : status.wpos)?.[axis]);
+                // Without the work zero, the server's work position is only the machine position.
+                $('w' + axis).value = showMachine ? dim(status.mpos?.[axis]) : status.wco ? dim(status.wpos[axis]) : '—';
     }
     if (status.mpos) $('position').textContent = 'Machine　' +
         ['x','y','z'].map(a => a.toUpperCase() + ' ' + dim(status.mpos[a])).join('  ') + ' ' + unit();
@@ -362,7 +363,7 @@ function render() {
         el.disabled = !available() || showMachine;
     for (const axis of AXES) {
         const field = $('w' + axis);
-        field.readOnly = !available() || showMachine;
+        field.readOnly = !available() || showMachine || !status.wco;
         field.title = showMachine ? 'Machine position' : 'Type a value and press Enter to set the work position here';
         if (field.readOnly && document.activeElement === field) field.blur();
     }

@@ -37,7 +37,7 @@ export async function packagedCase(executablePath, options, port, simPort) {
             ASTRICUT_SIM_CASE: JSON.stringify(options) },
     });
     let closing = false;
-    const sim = { trace: {} };
+    const sim = { trace: {}, delayWorkZero: () => app.evaluate(() => global.astricutTest.delayWorkZero()) };
     const page = await app.firstWindow();
     async function refresh() {
         sim.trace = await app.evaluate(() => global.astricutTest.trace);

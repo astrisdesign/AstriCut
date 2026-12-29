@@ -69,7 +69,11 @@ export async function simulator({
             trace.states.push(state);
         });
     }
-    return { port: await sim.listen(port), trace, close: sim.close };
+    return {
+        port: await sim.listen(port), trace, close: sim.close,
+        // The work zero comes with every tenth status report. Make the next one nine reports away.
+        delayWorkZero: () => { sim.machine.rptCount = 0; },
+    };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -54,6 +54,20 @@ export async function displayUnitsCase(page, sim, machineFile) {
     assert.match(await text('position'), /X -0.05906.* in/);
     assert.equal(await value('wx'), '-0.05906');
     assert.match(await page.locator('#offset').getAttribute('title'), /in$/);
+    // The longest readings fit at every width: a cut-off digit is a wrong position.
+    const viewport = page.viewportSize() || await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    for (const width of [1600, 1440, 1200, 986, 900, 800, 700, 620, 561, 480, 400]) {
+        await page.setViewportSize({ width, height: 700 });
+        assert.deepEqual(await page.evaluate(() => ['wx', 'wy', 'wz'].filter((id) => {
+            const field = document.getElementById(id), was = field.value;
+            field.value = '-48.11024';
+            // Both widths are rounded, so 1 px is not a cut-off digit.
+            const cut = field.scrollWidth > field.clientWidth + 1;
+            field.value = was;
+            return cut;
+        })), [], 'reading cut off at ' + width);
+    }
+    await page.setViewportSize(viewport);
     await capture('in');
     await page.locator('#setter-x').fill('-2.125');
     for (let i = 0; i < 4; i++) {
@@ -99,4 +113,22 @@ export async function displayUnitsCase(page, sim, machineFile) {
         assert.equal(cut[0], expected);
         await toggle();
     }
+    // Grbl reports the work zero only now and then. Until it has, the readout shows no
+    // position, never the machine position under a work system's name.
+    await page.locator('#wx').fill('50');
+    await page.locator('#wx').press('Enter');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /^50\.0+$/.test(document.querySelector('#wx').value));
+    await click('#connect');
+    await page.waitForFunction(() => document.querySelector('#machine').textContent === 'Disconnected');
+    await page.evaluate(() => {
+        window.readings = new Set();
+        new MutationObserver(() => window.readings.add(document.querySelector('#wx').value))
+            .observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    await sim.delayWorkZero();
+    await click('#connect');
+    await page.waitForFunction(() => document.querySelector('#machine').textContent === 'Idle' && /^50\.0+$/.test(document.querySelector('#wx').value));
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await page.evaluate(() => [...window.readings]), ['50.000', '—']);
 }

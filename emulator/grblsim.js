@@ -587,7 +587,7 @@ function createSim(options = {}) {
       case 0x95: m.ov.rapid = 100; break;
       case 0x96: m.ov.rapid = 50; break;
       case 0x97: m.ov.rapid = 25; break;
-      case 0x9e: if (m.state === 'Hold' && !m.brake && m.modal.spindle !== 'M5') m.spStop = !m.spStop; break; // standard Grbl, not yet tried on the machine
+      case 0x9e: if (m.state === 'Hold' && !m.brake && m.modal.spindle !== 'M5') { m.spStop = !m.spStop; if (!m.spStop) send('[MSG:Restoring spindle]'); } break;
       case 0x99: m.ov.spindle = 100; break;
       case 0x9a: m.ov.spindle = Math.min(200, m.ov.spindle + 10); break;
       case 0x9b: m.ov.spindle = Math.max(10, m.ov.spindle - 10); break;

@@ -36,6 +36,7 @@ if (!app.requestSingleInstanceLock()) {
             let api = await startApi();
             if (test) global.astricutTest = {
                 trace: sim.trace,
+                delayWorkZero: sim.delayWorkZero,
                 stopApi: () => api.stop(),
                 startApi: async () => { api = await startApi(); },
             };
