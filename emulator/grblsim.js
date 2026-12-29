@@ -191,7 +191,8 @@ function createSim(options = {}) {
     seg.t = 0;
     m.cur = seg;
     if (m.state === 'Hold') return;
-    m.state = seg.jog ? 'Jog' : seg.home ? 'Home' : 'Run';
+    if (seg.to && !seg.jog) m.probed = false;
+    m.state = seg.jog && !seg.asRun ? 'Jog' : seg.home ? 'Home' : 'Run';
   }
   const speedOf = (c) => (c.kind === 'dwell' ? 1 : c.jog ? o.jogSpeed ?? o.speed : o.speed);
   // Slow the current move down at $120-$122, then call `after`. Feed hold and jog cancel.
@@ -272,6 +273,7 @@ function createSim(options = {}) {
     const p = hit ? c.latch : m.pos;
     const noError = c.probe === 'G38.3' || c.probe === 'G38.5';
     if (!hit && !noError) alarm(5, 'probe fail: no contact within travel');
+    m.probed = true;
     m.prb = { x: p.x, y: p.y, z: p.z, ok: hit ? 1 : 0 };
     send(`[PRB:${r3(p.x)},${r3(p.y)},${r3(p.z)}:${hit ? 1 : 0}]`);
     note(`probe ${c.probe} ${hit ? 'contact' : 'no contact'}: [PRB] Z=${r3(p.z)}, stopped at MPos Z=${r3(m.pos.z)}, switch ${m.pressed ? 'pressed' : 'open'} (bit delta ${r3(m.bit)} mm)`);
@@ -399,7 +401,9 @@ function createSim(options = {}) {
       if (!hasAxis) return 'error:3';
       if (v.F === undefined) return 'error:22';
       if (!softLimitOk(target)) return 'error:15';
-      enqueue({ kind: 'feed', to: target, feed: v.F * uf, jog: true });
+      // Measured: the first jog after a probe, with no other move between, reports Run and ignores a jog cancel.
+      enqueue({ kind: 'feed', to: target, feed: v.F * uf, jog: true, asRun: m.probed });
+      m.probed = false;
       return 'ok';
     }
     if (motion) m.modal.motion = motion;
@@ -551,7 +555,7 @@ function createSim(options = {}) {
   }
   function softReset(banner = true) {
     const homing = m.state === 'Home', moving = m.brake || (busy() && m.state !== 'Hold');
-    m.queue = []; m.cur = null; m.brake = null; m.spStop = false; pending = []; m.sync = m.halted = false;
+    m.queue = []; m.cur = null; m.brake = null; m.spStop = false; pending = []; m.sync = m.halted = m.probed = false;
     m.modal.spindle = 'M5'; m.modal.coolant = 'M9';
     Object.assign(m.modal, { motion: 'G0', wcs: 54, plane: 'G17', units: 'G21', dist: 'G90', feedMode: 'G94' });
     m.feed = m.sp = m.tool = 0;
@@ -583,7 +587,7 @@ function createSim(options = {}) {
       case 0x95: m.ov.rapid = 100; break;
       case 0x96: m.ov.rapid = 50; break;
       case 0x97: m.ov.rapid = 25; break;
-      case 0x9e: if (m.state === 'Hold' && !m.brake && m.modal.spindle !== 'M5') m.spStop = !m.spStop; break; // standard Grbl, not yet tried on the machine
+      case 0x9e: if (m.state === 'Hold' && !m.brake && m.modal.spindle !== 'M5') { m.spStop = !m.spStop; if (!m.spStop) send('[MSG:Restoring spindle]'); } break;
       case 0x99: m.ov.spindle = 100; break;
       case 0x9a: m.ov.spindle = Math.min(200, m.ov.spindle + 10); break;
       case 0x9b: m.ov.spindle = Math.max(10, m.ov.spindle - 10); break;

@@ -52,8 +52,22 @@ export async function displayUnitsCase(page, sim, machineFile) {
     await page.keyboard.press('j');
     assert.equal(await text('jog-info'), 'Step 0.01 in · 40 in/min');
     assert.match(await text('position'), /X -0.05906.* in/);
-    assert.equal(await text('wx'), '-0.05906');
+    assert.equal(await value('wx'), '-0.05906');
     assert.match(await page.locator('#offset').getAttribute('title'), /in$/);
+    // The longest readings fit at every width: a cut-off digit is a wrong position.
+    const viewport = page.viewportSize() || await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    for (const width of [1600, 1440, 1200, 986, 900, 800, 700, 620, 561, 480, 400]) {
+        await page.setViewportSize({ width, height: 700 });
+        assert.deepEqual(await page.evaluate(() => ['wx', 'wy', 'wz'].filter((id) => {
+            const field = document.getElementById(id), was = field.value;
+            field.value = '-48.11024';
+            // Both widths are rounded, so 1 px is not a cut-off digit.
+            const cut = field.scrollWidth > field.clientWidth + 1;
+            field.value = was;
+            return cut;
+        })), [], 'reading cut off at ' + width);
+    }
+    await page.setViewportSize(viewport);
     await capture('in');
     await page.locator('#setter-x').fill('-2.125');
     for (let i = 0; i < 4; i++) {
@@ -78,13 +92,13 @@ export async function displayUnitsCase(page, sim, machineFile) {
         document.querySelector('#bounds').textContent.includes('1.0000 × 0.5000'));
     await click('[data-jog="X−"]');
     await page.waitForFunction(() => document.querySelector('#log').textContent.includes('$J='));
-    await page.waitForFunction(() => document.querySelector('#wx').textContent === '-0.06906');
+    await page.waitForFunction(() => document.querySelector('#wx').value === '-0.06906');
     await sim.refresh?.();
     assert(sim.trace.lines.some(line => /^\$J=G91 G21 X-0\.254 /.test(line)));
     await toggle();
-    assert.equal(await text('wx'), '-1.754');
+    assert.equal(await value('wx'), '-1.754');
     await click('[data-jog="X−"]');
-    await page.waitForFunction(() => document.querySelector('#wx').textContent === '-2.008');
+    await page.waitForFunction(() => document.querySelector('#wx').value === '-2.008');
     // Execute each original file with the opposite display unit selected.
     for (const [fixture, modal] of [['inch', 'G20'], ['metric', 'G21']]) {
         await page.locator('#file').setInputFiles('fixtures/' + fixture + '.nc');
@@ -99,4 +113,22 @@ export async function displayUnitsCase(page, sim, machineFile) {
         assert.equal(cut[0], expected);
         await toggle();
     }
+    // Grbl reports the work zero only now and then. Until it has, the readout shows no
+    // position, never the machine position under a work system's name.
+    await page.locator('#wx').fill('50');
+    await page.locator('#wx').press('Enter');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => /^50\.0+$/.test(document.querySelector('#wx').value));
+    await click('#connect');
+    await page.waitForFunction(() => document.querySelector('#machine').textContent === 'Disconnected');
+    await page.evaluate(() => {
+        window.readings = new Set();
+        new MutationObserver(() => window.readings.add(document.querySelector('#wx').value))
+            .observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    await sim.delayWorkZero();
+    await click('#connect');
+    await page.waitForFunction(() => document.querySelector('#machine').textContent === 'Idle' && /^50\.0+$/.test(document.querySelector('#wx').value));
+    await page.waitForTimeout(1500);
+    assert.deepEqual(await page.evaluate(() => [...window.readings]), ['50.000', '—']);
 }

@@ -44,11 +44,30 @@ export async function jogCase(page, sim, sensor) {
         assert.equal(await page.locator('#position').innerText(), at, label);
     };
     await mode('Continuous');
+    // Not homed since connecting: Go To still works, and says what is unknown.
+    await page.locator('#goto-x').fill('-3');
+    await page.locator('#go').click();
+    assert.match(await page.locator('#ask-text').innerText(), /Not homed since connecting/);
+    await page.keyboard.press('Enter');
+    await until(() => jogs().at(-1) === '$J=G53 G90 G21 X-3.000 F1016', 'Go To before homing');
+    await settled();
+    await page.locator('#goto-x').fill('3');
+    await page.locator('#go').click();
+    await page.keyboard.press('Enter');
+    await settled();
+    await page.locator('#goto-x').fill('0');
+    await page.locator('#go').click();
+    await page.keyboard.press('Enter');
+    await settled();
+    await page.locator('#goto-x').fill('');
+    await page.locator('#goto-x').blur();
     // Before homing a hold also runs, and stops on release.
     await down('ArrowLeft');
     await until(() => jogs().at(-1) === '$J=G53 G90 G21 X-1235.500 F1016', 'unreferenced hold');
     await up('ArrowLeft');
     await settled();
+    await home();
+    await probedJogCase(page, sim, tools(page, sim));
     await home();
     // One command per hold: no step first. It ends at the limit or on release.
     let sent = jogs().length, before = cancels();
@@ -121,6 +140,7 @@ export async function jogCase(page, sim, sensor) {
     await settled();
     // Holding a screen button behaves like holding its key.
     count = cancels();
+    await page.locator('[data-jog="Y−"]').scrollIntoViewIfNeeded();
     const box = await page.locator('[data-jog="Y−"]').boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
@@ -186,7 +206,7 @@ export async function jogCase(page, sim, sensor) {
 }
 
 async function goToCase(page, sim, { wait, until, jogs, cancels, settled }) {
-    const job = () => page.locator('#job').innerText();
+    const note = () => page.locator('#goto-note').innerText(), ask = page.locator('#ask-text');
     const fill = async (values) => {
         for (const axis of ['x', 'y', 'z']) await page.locator('#goto-' + axis).fill(values[axis] || '');
     };
@@ -194,6 +214,8 @@ async function goToCase(page, sim, { wait, until, jogs, cancels, settled }) {
         const before = jogs().length;
         await fill(values);
         await page.locator('#go').click();
+        await wait(100);
+        if (await ask.isVisible()) await page.keyboard.press('Enter');
         await wait(300);
         await sim.refresh?.();
         return jogs().slice(before);
@@ -204,7 +226,7 @@ async function goToCase(page, sim, { wait, until, jogs, cancels, settled }) {
     assert.match(await page.locator('#position').innerText(), /X -20\.000 +Y -30\.000 +Z -20\.000/);
     // Work coordinates: zero here, then return to a work position with Z rising first.
     await page.locator('[data-zero="XYZ"]').click();
-    await until(async () => (await page.locator('#wx').innerText()) === '0.000', 'zeroed');
+    await until(async () => (await page.locator('#wx').inputValue()) === '0.000', 'zeroed');
     const back = await go({ x: '-5', z: '4.5' });
     assert.equal(back.join(), '$J=G53 G90 G21 Z-15.500 F3000,$J=G53 G90 G21 X-25.000 F5000');
     await settled();
@@ -212,20 +234,94 @@ async function goToCase(page, sim, { wait, until, jogs, cancels, settled }) {
     await fill({ x: '25.4' });
     await page.locator('#display-units').click();
     assert.equal(await page.locator('#goto-x').inputValue(), '1');
-    assert.match(await page.locator('#goto small').innerText(), /G54 work position \(in\)/);
+    assert.match(await page.locator('#goto small').first().innerText(), /^Go To · G54 \(in\)$/);
     assert.deepEqual(await go({ y: '-1' }), ['$J=G53 G90 G21 Y-55.400 F5000']);
     await settled();
     await page.locator('#display-units').click();
     // Nothing moves for a bad, missing or unreachable entry.
-    for (const [values, reason] of [[{}, /enter X, Y or Z/], [{ x: '1', y: '2x' }, /Y must be a number/],
-        [{ x: '30' }, /X must be between -1217\.000 and 18\.500 mm/], [{ y: '-25.4' }, /already there/]]) {
+    for (const [values, reason] of [[{}, /^Enter X, Y or Z/], [{ x: '1', y: '2x' }, /^Y must be a number/],
+        [{ x: '30' }, /X must be between -1217\.000 and 18\.500 mm/], [{ y: '-25.4' }, /^Already there/]]) {
         assert.deepEqual(await go(values), []);
-        assert.match(await job(), reason);
+        assert.match(await note(), reason);
     }
+    // The prompt shows the whole target in the selected system and units. Escape moves nothing.
+    let sent = jogs().length;
+    await fill({ z: '6' });
+    await page.locator('#go').click();
+    assert.match(await ask.innerText(), /^Go to this position in G54\?\nX -5\.000 +Y -25\.400 +Z 6\.000 mm$/);
+    await page.keyboard.press('Escape');
+    await wait(300);
+    await sim.refresh?.();
+    assert.equal(jogs().length, sent);
+    // ∅ XY goes to X0 Y0 of the work system and leaves Z alone.
+    await page.locator('#go-xy').click();
+    assert.match(await ask.innerText(), /X 0\.000 +Y 0\.000 +Z 4\.500 mm$/);
+    await page.keyboard.press('Enter');
+    await until(() => /^\$J=G53 G90 G21 X-20\.000 Y-30\.000 F/.test(jogs().at(-1)), 'to XY zero');
+    await settled();
+    // A typed work position moves the zero, not the machine.
+    const written = () => sim.trace.lines.filter((l) => l.startsWith('G10'));
+    const type = async (axis, text) => {
+        await page.locator('#w' + axis).fill(text);
+        await page.locator('#w' + axis).press('Enter');
+        await wait(150);
+    };
+    sent = jogs().length;
+    let writes = written().length;
+    await type('x', '12.5');
+    assert.match(await ask.innerText(), /^Set X in G54 to 12\.500 mm at the current position\? Work position now: X 0\.000 mm$/);
+    await page.keyboard.press('Escape');
+    await wait(200);
+    assert.equal(await page.locator('#wx').inputValue(), '0.000');
+    await type('x', '12.5');
+    await page.keyboard.press('Enter');
+    await until(async () => (await page.locator('#wx').inputValue()) === '12.500', 'typed X');
+    assert.equal(written().at(-1), 'G10 L20 P0 X12.500');
+    await page.locator('#display-units').click();
+    await type('z', '-1');
+    await page.keyboard.press('Enter');
+    await until(async () => (await page.locator('#wz').inputValue()) === '-1.00000', 'typed Z in inches');
+    assert.equal(written().at(-1), 'G10 L20 P0 Z-25.400');
+    await page.locator('#display-units').click();
+    // The number goes out in the units the controller is using.
+    await page.locator('#command').fill('G20');
+    await page.locator('#send').click();
+    await until(async () => /G20/.test(await page.locator('#units').innerText()), 'controller in inches');
+    await type('y', '25.4');
+    await page.keyboard.press('Enter');
+    await until(async () => (await page.locator('#wy').inputValue()) === '25.400', 'typed Y with the controller in inches');
+    assert.equal(written().at(-1), 'G10 L20 P0 Y1.00000');
+    await page.locator('#command').fill('G21');
+    await page.locator('#send').click();
+    await until(async () => /G21/.test(await page.locator('#units').innerText()), 'controller in mm');
+    await sim.refresh?.();
+    writes = written().length;
+    await type('x', 'abc');
+    assert(!(await ask.isVisible()));
+    assert.match(await page.locator('#job').innerText(), /X must be a number/);
+    assert.equal(jogs().length, sent, 'typed positions move nothing');
+    // Machine coordinates: shown in the readout and used by Go To. They cannot be zeroed.
+    await page.locator('#wcs').selectOption('Machine');
+    await until(async () => (await page.locator('#wx').inputValue()) === '-20.000', 'machine X');
+    assert.match(await page.locator('#goto small').first().innerText(), /^Go To · Machine \(mm\)$/);
+    assert.doesNotMatch(await page.locator('#job').innerText(), /must be a number/);
+    for (const id of ['#zero', '#go-xy', '[data-zero="X"]']) assert(await page.locator(id).isDisabled(), id);
+    await type('x', '5').catch(() => {});
+    await page.keyboard.press('x');
+    await wait(200);
+    assert(!(await ask.isVisible()));
+    assert.deepEqual(await go({ x: '-40', y: '-30' }), ['$J=G53 G90 G21 X-40.000 F5000']);
+    await settled();
+    assert.deepEqual(await go({ x: '0' }), []);
+    assert.match(await note(), /^X must be between -1237\.000 and -1\.500 mm/);
+    await page.locator('#wcs').selectOption('G54');
+    await until(async () => (await page.locator('#wx').inputValue()) === '-7.500', 'back to G54');
+    await sim.refresh?.();
+    assert.equal(written().length, writes);
     // The button cancels a move in progress. Jog keys wait for it.
     await page.locator('#jog-speed').selectOption('Normal');
     const count = cancels();
-    assert.equal((await go({ x: '-600' })).length, 1);
+    assert.equal((await go({ x: '-587.5' })).length, 1);
     assert.equal(await page.locator('#go').innerText(), 'Cancel');
     await page.keyboard.press('ArrowUp');
     await wait(200);
@@ -235,6 +331,37 @@ async function goToCase(page, sim, { wait, until, jogs, cancels, settled }) {
     await until(() => cancels() === count + 1, 'Go To cancelled');
     await settled();
     assert.equal(await page.locator('#go').innerText(), 'Go');
+}
+
+// Grbl runs the first jog after a probe as an ordinary move, which a jog cancel does not stop.
+async function probedJogCase(page, sim, { wait, until, jogs, settled }) {
+    const resets = () => sim.trace.realtime.filter((b) => b === 24).length;
+    const machineZ = async () => Number((await page.locator('#position').innerText()).match(/Z (-?[\d.]+)/)[1]);
+    await page.locator('#command').fill('G38.2 Z-5 F100');
+    await page.locator('#send').click();
+    await until(async () => /Z -3\.58/.test(await page.locator('#position').innerText()), 'probed');
+    await settled();
+    await page.keyboard.press('1');
+    await page.keyboard.down('PageUp');
+    await until(async () => (await page.locator('#machine').innerText()) === 'Run', 'the jog runs as a move');
+    await page.keyboard.up('PageUp');
+    await until(() => resets() === 1, 'release stops it');
+    await settled();
+    const at = await machineZ();
+    assert(at > -3.58 && at < -2, 'stopped part way, at ' + at);
+    await wait(400);
+    assert.equal(await machineZ(), at);
+    assert(!/home|reset/i.test(await page.locator('#job').innerText()), 'nothing to clear');
+    // The next jog is a normal one, with the travel limits still known.
+    const count = jogs().length;
+    await page.keyboard.down('PageUp');
+    await until(() => jogs().length === count + 1, 'jog again');
+    assert.match(jogs().at(-1), /Z-1\.500 /);
+    await until(async () => (await page.locator('#machine').innerText()) === 'Jog', 'a normal jog');
+    await page.keyboard.up('PageUp');
+    await settled();
+    assert.equal(resets(), 1);
+    await page.keyboard.press('3');
 }
 
 async function panelCase(page) {
@@ -311,7 +438,7 @@ export async function keyCase(page, sim) {
         await page.locator('#ask').waitFor();
         await page.keyboard.press('Enter');
         await until(() => wrote(line) === 1, line);
-        await until(async () => (await page.locator('#w' + axis).innerText()) === '0.000', axis + ' reads zero');
+        await until(async () => (await page.locator('#w' + axis).inputValue()) === '0.000', axis + ' reads zero');
     }
     // Typing is not a command.
     await page.locator('#command').fill('');

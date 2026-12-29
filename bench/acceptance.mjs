@@ -102,7 +102,7 @@ try {
     }
     const queue = [];
     for (let round = 1; round <= Number(process.env.ROUNDS || 2); round++)
-        for (const name of cases.filter((n) => !process.env.ONLY || n.includes(process.env.ONLY)))
+        for (const name of cases.filter((n) => !process.env.ONLY || process.env.ONLY.split(',').some((only) => n.includes(only))))
             queue.push([round, name]);
     await Promise.all(Array.from({ length: workers }, async (_, slot) => {
         while (queue.length) await runCase(...queue.shift(), slot);
@@ -223,6 +223,8 @@ try {
                                 (await job()).includes('Buffered moves'),
                             'alarm warning',
                         );
+                        // One line can be on the wire when the alarm arrives.
+                        await delay(150);
                         await sim.refresh?.();
                         const n = moves().length;
                         await delay(350);

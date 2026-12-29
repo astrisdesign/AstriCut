@@ -9,7 +9,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
         try {
             await page.waitForFunction(
                 ([id, text]) =>
-                    document.getElementById(id).textContent.includes(text),
+                    (document.getElementById(id).value ?? document.getElementById(id).textContent).includes(text),
                 [id, text],
             );
             await sim.refresh?.();
@@ -19,7 +19,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
                     ' expected ' +
                     text +
                     ', observed ' +
-                    (await page.locator('#' + id).innerText()) +
+                    (await page.locator('#' + id).evaluate((el) => el.value ?? el.textContent)) +
                     '; commands ' +
                     sim.trace.lines
                         .filter((s) => !s.startsWith('$G'))
@@ -175,15 +175,11 @@ export async function setupCase(page, sim, sensor, machineFile) {
         for (let i = 0; i < 100 && !test(); i++) { await page.waitForTimeout(50); await sim.refresh?.(); }
         assert(test(), label);
     };
-    const retract = async () => {
-        const z = (await page.locator('#position').innerText()).match(
-            /Z (-?[\d.]+)/,
-        )[1];
-        await click('[data-jog="Z+"]');
-        await waitText('position', 'Z ' + (Number(z) + 2.54).toFixed(3));
-        await page.waitForFunction(
-            () => document.getElementById('machine').textContent === 'Idle',
-        );
+    // The cycle ends by itself at the clearance height, off the switch.
+    const retracted = async () => {
+        assert.match(await page.locator('#position').innerText(), /Z -(1\.500|5\.000) /);
+        assert(await page.locator('[data-probe=measure]').isEnabled());
+        assert(sim.trace.lines.filter((line) => /^G53 G0 Z/.test(line)).at(-1).match(/Z-(1\.5|5)$/));
     };
     const untouched = JSON.stringify([
         sim.trace.offsets[0].X,
@@ -224,26 +220,19 @@ export async function setupCase(page, sim, sensor, machineFile) {
     assert.equal(zero(), start);
     // Longer, shorter, then a successive change: one work Z write each, the
     // stored offset recomputed against the corrected zero.
-    await retract();
+    await retracted();
     await click('[title="Tool offset settings"]');
     await page.locator('#setter-z').fill('-32');
     await click('#save-setter');
     await click('#close-settings');
     for (const trip of [-132.25, -154.8, -103.0, -103.8, -103.2]) {
-        if (trip !== -132.25) await retract();
         if (trip === -154.8) {
             await runInchFile('inch-second.nc');
             assert.equal(sim.trace.lines.filter((line) => line === '$H').length, homesBeforeFiles);
         }
-        if (trip === -103.0) {
-            // Raise the tool before fitting a much longer one, or it would already press the switch.
-            await page.locator('#goto-z').fill(String(-5 - zero()));
-            await click('#go');
-            await waitText('position', 'Z -5.000');
-            await waitText('machine', 'Idle');
-        }
         sensor.trip = trip;
         count = writes().length;
+        const sent = sim.trace.lines.length;
         await measure('update');
         await waitText('probe-note', 'Work Z updated');
         await settle(
@@ -253,14 +242,16 @@ export async function setupCase(page, sim, sensor, machineFile) {
         await waitText('units', 'G20');
         assert(sim.trace.lines.lastIndexOf('G20') > sim.trace.lines.lastIndexOf(writes().at(-1)));
         assert.equal(writes().length, count + 1);
-        assert.equal(writes().at(-1), 'G10 L20 P0 Z-102.162');
+        assert.equal(writes().at(-1), 'G10 L20 P0 Z-102.081');
+        // Already over the BitSetter: a traverse that goes nowhere costs seconds.
+        assert(!sim.trace.lines.slice(sent).some((line) => line.startsWith('G53 G0 X')));
         if (trip === -154.8)
-            assert(sim.trace.lines.includes('G91 G38.2 Z-6.000 F200'));
-        await waitText('wz', '-102.162');
+            assert(sim.trace.lines.includes('G91 G38.2 Z-4.000 F100'));
+        await retracted();
         assert.equal(await offset(), '102.000');
         assert.equal(await border(), 'fresh');
     }
-    await retract();
+    await retracted();
     await click('[title="Tool offset settings"]');
     await page.locator('#setter-z').fill('-1.5');
     await click('#save-setter');
@@ -268,18 +259,18 @@ export async function setupCase(page, sim, sensor, machineFile) {
     // Zeroing Z makes the offset stale; measuring again makes it fresh.
     await click('[data-zero="Z"]');
     await waitText('wz', '0.000');
-    await settle(() => Math.abs(zero() + 100.822) < 0.001, 'Z zeroed');
+    await settle(() => Math.abs(zero() + 1.5) < 0.001, 'Z zeroed');
     assert.equal(await border(), 'stale');
     await waitText('tool-state', 'Stale');
     count = writes().length;
     await measure('measure');
     await waitText('probe-note', 'Offset measured');
-    assert.equal(await offset(), '2.378');
+    assert.equal(await offset(), '101.700');
     assert.equal(await border(), 'fresh');
     assert.equal(writes().length, count);
     await shots('tool-fresh');
     // A typed offset is kept but never shown as measured.
-    await retract();
+    await retracted();
     await page.locator('#offset').fill('1.25');
     await page.locator('#offset').press('Enter');
     assert.equal(await offset(), '1.250');
@@ -309,7 +300,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
     assert.equal(await offset(), '1.250');
     assert.equal(await border(), 'stale');
     // Another work system or another XY blocks Update Tool.
-    await retract();
+    await retracted();
     await page.locator('#wcs').selectOption('G55');
     await page.waitForFunction(
         () =>
@@ -319,20 +310,24 @@ export async function setupCase(page, sim, sensor, machineFile) {
     await page.locator('#wcs').selectOption('G54');
     await click('[data-jog="X−"]');
     await waitText('position', 'X -4.040');
+    const jogged = sim.trace.lines.length;
     await measure('update');
     await accept();
+    // The note still reads "Work Z updated" from the last cycle until this one starts.
+    await settle(() => sim.trace.lines.slice(jogged).includes('G53 G0 X-1.5 Y-1.5'), 'traverse');
     await waitText('probe-note', 'Work Z updated');
-    await retract();
+    await retracted();
     const path = sim.trace.lines
         .filter((line) => /G53|G38/.test(line))
-        .slice(-6);
+        .slice(-7);
     assert.deepEqual(path, [
         'G53 G0 Z-1.5',
         'G53 G0 X-1.5 Y-1.5',
         'G53 G0 Z-1.5',
         'G91 G38.2 Z-153.500 F800',
-        'G53 G0 Z-97.719',
-        'G91 G38.2 Z-7.300 F200',
+        'G53 G0 Z-99.719',
+        'G91 G38.2 Z-5.300 F100',
+        'G53 G0 Z-1.5',
     ]);
     // A failed probe writes no work Z.
     count = writes().length;
@@ -366,7 +361,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
     await waitText('machine', 'Fault');
     await waitText('job', 'Probe fail');
     assert(sim.trace.lines.slice(beforeMiss).some((line) => line.includes('F800')));
-    assert(!sim.trace.lines.slice(beforeMiss).some((line) => line.includes('F200')));
+    assert(!sim.trace.lines.slice(beforeMiss).some((line) => line.includes('F100')));
     assert.equal(writes().length, count);
     assert.equal(zero(), before);
     sensor.x = -1.5;
@@ -440,11 +435,11 @@ export async function setupCase(page, sim, sensor, machineFile) {
         buffer: Buffer.from('G21 G90\nS1000 M3\nG4 P0.01\nG53 G0 Z-100\nM5'),
     });
     await waitText('name', 'low.nc');
-    const top = Number(await page.locator('#wz').innerText());
+    const top = Number(await page.locator('#wz').inputValue());
     if (top < 20) {
         await page.locator('#command').fill('G10 L20 P0 Z100');
         await page.locator('#send').click();
-        await page.waitForFunction(() => Number(document.getElementById('wz').textContent) === 100);
+        await page.waitForFunction(() => Number(document.getElementById('wz').value) === 100);
     }
     await click('#run');
     await waitText('job', 'Finished · Raise work Z');

@@ -61,7 +61,8 @@
             <option>G56</option>
             <option>G57</option>
             <option>G58</option>
-            <option>G59</option></select
+            <option>G59</option>
+            <option>Machine</option></select
           ><button id="zero" class="tall" data-zero="XYZ" aria-label="Zero all axes" title="Zero all axes">
             ∅ All</button
           ><button id="home" class="tall" disabled>Home</button
@@ -70,15 +71,15 @@
           ><output id="job">Connect to start a job.</output
           ><div class="axes">
             <div class="axis">
-              <output id="wx" data-axis="X" aria-label="Work X">—</output
+              <label><span>X</span><input id="wx" value="—" readonly inputmode="decimal" autocomplete="off" aria-label="Position X"></label
               ><button data-zero="X" aria-label="Zero X" title="Zero X">∅</button>
             </div
             ><div class="axis">
-              <output id="wy" data-axis="Y" aria-label="Work Y">—</output
+              <label><span>Y</span><input id="wy" value="—" readonly inputmode="decimal" autocomplete="off" aria-label="Position Y"></label
               ><button data-zero="Y" aria-label="Zero Y" title="Zero Y">∅</button>
             </div
             ><div class="axis">
-              <output id="wz" data-axis="Z" aria-label="Work Z">—</output
+              <label><span>Z</span><input id="wz" value="—" readonly inputmode="decimal" autocomplete="off" aria-label="Position Z"></label
               ><button data-zero="Z" aria-label="Zero Z" title="Zero Z">∅</button>
             </div>
           </div>
@@ -94,14 +95,16 @@
           <div class="row">
             <button data-jog="X−">X−</button><button data-jog="X+">X+</button
             ><button data-jog="Y−">Y−</button><button data-jog="Y+">Y+</button
-            ><button data-jog="Z−">Z−</button><button data-jog="Z+">Z+</button>
+            ><button data-jog="Z−">Z−</button><button data-jog="Z+">Z+</button
+            ><button id="go-xy" disabled>∅ XY</button>
           </div>
           <form id="goto" autocomplete="off">
-            <small>Go To · <span id="goto-wcs">G54</span> work position (<span data-unit>mm</span>)</small>
+            <small>Go To · <span id="goto-wcs">G54</span> (<span data-unit>mm</span>)</small>
             <input id="goto-x" inputmode="decimal" placeholder="X" aria-label="Go To X"
             ><input id="goto-y" inputmode="decimal" placeholder="Y" aria-label="Go To Y"
             ><input id="goto-z" inputmode="decimal" placeholder="Z" aria-label="Go To Z"
             ><button id="go" disabled>Go</button>
+            <small id="goto-note" role="status"></small>
           </form>
           <details data-panel="keys">
             <summary>Key bindings</summary>
@@ -125,8 +128,8 @@
                 ><button data-probe="measure">Measure<br>Offset</button
                 ><button data-probe="update">Update<br>Tool</button>
               </div>
-              <small id="tool-state"></small>
               <small id="probe-note"></small>
+              <small id="tool-state"></small>
             </div>
           </details>
         </section>

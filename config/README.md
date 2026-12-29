@@ -21,7 +21,7 @@ One file per machine. `id` must match the file name. Lengths are millimetres in 
 | `home` | Machine position after homing. Homing counts as complete only here |
 | `jogSpeeds` | The entries in the Jog Speed menu, in order. `inchesPerMinute` may be `"max"`: the controller's own maximum rate (`$110`–`$112`), read on connecting |
 | `defaultJogSpeed` | The speed selected at start-up |
-| `bitSetter` | Tool-setter XY, approach and clearance heights, lowest probing height, feeds, back-off and slow-probe distance. **Save coordinates** in the app writes `x`, `y` and `approachZ` here |
+| `bitSetter` | Tool-setter XY, approach and clearance heights, lowest probing height, feeds, back-off and slow-probe distance. The slow probe must travel further than the back-off, or it never reaches the switch. **Save coordinates** in the app writes `x`, `y` and `approachZ` here |
 | `controllerSettings` | Grbl settings expected on this machine. AstriCut warns if the controller reports something else. It never writes them |
 
 ## Key bindings: `keybindings.json`

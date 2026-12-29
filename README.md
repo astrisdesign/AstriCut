@@ -53,7 +53,11 @@ Jogging works whenever the controller is connected and no program, homing or pro
 
 **Stop** brings the machine to a controlled halt, then resets the controller. That stops the spindle and keeps the position, so there is no need to home again. A power cut or an alarm can lose the position; then a job needs homing before it starts.
 
-**Go To** in the Jog panel moves to a typed position in the selected work system, in the display units. A blank axis stays where it is. It needs a homed machine, uses the selected jog speed, and refuses a position outside the travel. Z rises before X and Y move, and lowers after them. While it moves, **Go** becomes **Cancel**. Like a jog, it also stops if the window loses focus.
+**Go To** in the Jog panel moves to a typed position in the selected work system, in the display units. A blank axis stays where it is. **∅ XY**, beside the jog buttons, goes to X0 Y0 of the work system and leaves Z alone. Both first show the full X, Y and Z target in a prompt. They use the selected jog speed. Z rises before X and Y move, and lowers after them. Once the machine is homed, a position outside the travel is refused; before that, the prompt says the limits are not checked. After an alarm or power-up the machine must be homed first, because the position is unknown. If AstriCut refuses a move, the reason appears under the fields. While it moves, **Go** becomes **Cancel**. Like a jog, it also stops if the window loses focus.
+
+**Typed positions:** click X, Y or Z in the position readout, type a value in the display units and press Enter. After a prompt, the current position takes that value in the selected work system. The machine does not move; its work zero does. Escape restores the reading.
+
+**Machine** in the work system menu shows machine coordinates in the readout, and Go To then uses them too. The controller keeps its work system, and a job runs as before. Machine coordinates cannot be zeroed or typed over.
 
 | Jog speed | Step (step mode) | Feed |
 |---|---|---|
@@ -68,9 +72,49 @@ Machine profiles, jog speeds and key bindings are JSON files you can edit. See [
 
 Edit `src/app/bench/operator.css` for the skin, `src/app/index.html` for layout, `src/app/bench/operator.js` for interactions, and `src/server/services/machineconfig` for the configuration files. `./astricut` is the older launcher for a WSL checkout and still works with the simulator.
 
+## Changing AstriCut with a machine in the loop
+
+For anyone, person or agent, who updates AstriCut while it is connected to a real machine.
+
+**Test everything live, now.** When the operator says the machine is clear to experiment with, run *every* feature on it with the new build: the ones you changed and the ones you did not. Do not leave tests for a later session, and do not let a simulator pass stand in for one. The simulator only knows what someone has already measured. If something truly cannot be tested, for example because it needs a tool fitted or the VFD on, say so in the same message, with the reason.
+
+**Know the one real hazard.** On the Shapeoko 5 Pro the thing to avoid is hitting the BitSetter from the side. It stands in the south-east corner (front right, high X and low Y), at machine X -3.5 Y -1222. Before any X or Y move into the 10 in (254 mm) square in that corner, retract Z as the BitSetter routine does, to machine Z -5 mm or higher. That square is machine X above -255 and Y below -983. Check where the spindle is before the first move as well: it may already be in there and low.
+
+Before moving:
+
+- Ask what is fitted and what is clear: tool, chuck, fixtures, stock, VFD switch. Permission covers what was said and lasts until the setup changes. If a height limit was given, such as staying above the work Z zero, keep to it.
+- Opening the USB port or plugging in the cable resets the controller and can start the spindle. Keep the VFD off for that, and leave the relay running between builds.
+- Run test jogs and jobs near the centre of the travel. Read back the position and work zero before Start: a job is not checked against the travel limits, and the Shapeoko's soft limits are off, so a wrong zero runs the machine into its end stop.
+- Note the work zeros (`$#`) before testing anything that writes them. Put them back afterwards unless told otherwise.
+- Send units with every coordinate (`G20` or `G21`). A number read in the wrong units has already caused a collision with the BitSetter.
+
+For each change:
+
+1. Reproduce the complaint first, from the relay log or on the machine. The log in `Equipment/ASTE-CN-0001/gSender/tap/logs` holds every byte with its time. It shows waits, ignored commands and moves nobody asked for.
+2. Fix it, add a simulator case that fails without the fix, then build and install the real package.
+3. Use the installed app as the operator does, with mouse and keyboard through computer control. Press every button and hotkey, and try each prompt with Enter and with Escape. The operator may be typing in another window, so check that AstriCut has the focus before sending keys.
+4. Compare the relay log with what you meant to happen: the lines sent, the time between them and where the machine stopped. A screen that looks right is not enough.
+5. Fix what you find and repeat, without waiting to be told.
+6. Commit and push at each working point, and get finished work onto `main` through a pull request with passing checks.
+7. Write findings into the machine's equipment record as you go. If the machine behaves differently from the simulator, correct the simulator (`emulator/`) and add a test there.
+
+Profiles are copied to the user's configuration folder only once. When a shipped value in `config/machines` changes, change the installed copy as well, or the machine keeps the old one.
+
+**Do not regress these.** Each was asked for by the operator, some more than once:
+
+- Nothing locks out jogging: no alarm, Stop, fault or missing home position.
+- Stop keeps the position. No re-homing afterwards.
+- A jog key moves the machine at once and smoothly, with no step first, and letting go always stops it.
+- Pause stops the spindle. Motion waits for the spindle to reach speed.
+- Prompts share one style and open with **Confirm** selected, so Enter accepts.
+- Every length on screen follows the display units.
+- A button never does nothing: it acts, or says why not.
+- The BitSetter cycle wastes no time and stays as high as it can: fast probe, short back-off, slow probe, then an immediate full-speed retract. The starting point was `programs/BitSetter_Measure.nc` in the equipment folder; compare any change with it.
+- No `G28` at the end of programs, and no text or panels that do not earn their space.
+
 ## Verification
 
-`.\build.cmd -Test` runs the unit tests, then 18 simulator cases twice against the packaged app, four at a time, each with its own ports and profile. A failure exits nonzero and prints the case, the job state and the last controller lines. To run some cases once: `ONLY`, `ROUNDS` and `WORKERS` are environment variables of `bench/acceptance.mjs`, and `ASTRICUT_PACKAGE_EXE` names the app.
+`.\build.cmd -Test` runs the unit tests, then 19 simulator cases twice against the packaged app, four at a time, each with its own ports and profile. A failure exits nonzero and prints the case, the job state and the last controller lines. To run some cases once: `ONLY` (names separated by commas), `ROUNDS` and `WORKERS` are environment variables of `bench/acceptance.mjs`, and `ASTRICUT_PACKAGE_EXE` names the app.
 
 The simulator is an emulator of a Shapeoko 5 Pro, built from measurements on the machine: its Grbl settings, BitSetter trip and overtravel, feed hold and jog-cancel deceleration, silent homing and reset behaviour. The app, the development launchers and the test cases all use it, and it also runs on its own for other senders. See [emulator/README.md](emulator/README.md).
 
@@ -95,9 +139,9 @@ This build is tested against the simulated Grbl workflow. grblHAL is not support
 
 ## Operator view
 
-The bar under the toolpath holds **Start**/**Pause**, **Stop**, the work system (G54 through G59), **∅ All**, **Home** and the job status, with the X, Y and Z work position below, each with its ∅ (zero) button at the right of the value. The top-bar Units button switches work and machine positions, feed, jog increments, offsets, preview grid and bounds, and open settings between millimetres and inches. The controller label shows its independent G20/G21 mode. MDI and file commands retain their original units. ∅ zeroes that axis at the current position. Zeroing sends an offset write without moving the tool or visiting the BitSetter. Stop halts the machine, then resets the controller. After an error in a job AstriCut stops the machine and clears the moves left in the controller. After an alarm, inspect the setup and home before starting a job.
+The bar under the toolpath holds **Start**/**Pause**, **Stop**, the work system (G54 through G59, or Machine), **∅ All**, **Home** and the job status, with the X, Y and Z work position below, each with its ∅ (zero) button at the right of the value. The top-bar Units button switches work and machine positions, feed, jog increments, offsets, preview grid and bounds, and open settings between millimetres and inches. The controller label shows its independent G20/G21 mode. MDI and file commands retain their original units. ∅ zeroes that axis at the current position. Zeroing sends an offset write without moving the tool or visiting the BitSetter. Stop halts the machine, then resets the controller. After an error in a job AstriCut stops the machine and clears the moves left in the controller. After an alarm, inspect the setup and home before starting a job.
 
-**Tool offset** is the active work Z zero minus the machine Z where the BitSetter trips. The machine profile holds the setter's position. To change it, home, open Tool offset settings, and record the position above the setter or type it. The cycle retracts to machine Z −5 mm or keeps its current height when already above clearance. It then traverses to the saved XY and approaches Z −15 mm. A shallower saved Z raises the approach and, when needed, the clearance. The controller must report Idle at the expected coordinates before each descent. The fast probe seeks at 800 mm/min to a limit of machine Z −155 mm. Once contact is confirmed it backs off 6 mm, verifies release, and probes again at 200 mm/min. The slow pass travels up to 7.3 mm and uses the same machine Z limit. Only its confirmed trip sets the measured offset. Probing temporarily selects G21 and restores G20 after measurement or after writing the updated work zero when the preceding job used inches. For a tool change, switch off the physical VFD and verify the probe circuit. Use **Update Tool** after the change: it probes the new tool and sets work Z zero to the new trip plus the stored offset, so the new tip reaches the same plane at Z 0. The offset is then recomputed against the corrected zero, so successive changes keep the plane. The field takes a typed offset. A solid green border means measured after the most recent Z zero; a dashed orange border means it was typed, or Z was zeroed or changed since, and **Update Tool** asks before using it. A probe failure, reset or disconnect writes no work Z. Use separate single-tool files. Embedded M6 jobs require splitting before Start.
+**Tool offset** is the active work Z zero minus the machine Z where the BitSetter trips. The machine profile holds the setter's position. To change it, home, open Tool offset settings, and record the position above the setter or type it. The cycle retracts to machine Z −5 mm or keeps its current height when already above clearance. It then traverses to the saved XY, unless it is already there, and approaches Z −15 mm. A shallower saved Z raises the approach and, when needed, the clearance. The controller must report Idle at the expected coordinates before each descent. The fast probe seeks at 800 mm/min to a limit of machine Z −155 mm. Once contact is confirmed it backs off 4 mm, verifies release, and probes again at 100 mm/min. The slow pass travels up to 5.3 mm, which ends about 2 mm below the first trip, and uses the same machine Z limit. Only its confirmed trip sets the measured offset. The tool then retracts at full speed to the clearance height, with no wait. Probing temporarily selects G21 and restores G20 after measurement or after writing the updated work zero when the preceding job used inches. For a tool change, switch off the physical VFD and verify the probe circuit. Use **Update Tool** after the change: it probes the new tool and sets work Z zero to the new trip plus the stored offset, so the new tip reaches the same plane at Z 0. The offset is then recomputed against the corrected zero, so successive changes keep the plane. The field takes a typed offset. A solid green border means measured after the most recent Z zero; a dashed orange border means it was typed, or Z was zeroed or changed since, and **Update Tool** asks before using it. A probe failure, reset or disconnect writes no work Z. Use separate single-tool files. Embedded M6 jobs require splitting before Start.
 
 The simulated BitSetter trips at machine Z −144.144 mm within 10 mm of X −1.5, Y −1221.5, as measured. Moves run in real time; see [emulator/README.md](emulator/README.md) to speed them up. Automatic in-file tool changes are not supported.
 

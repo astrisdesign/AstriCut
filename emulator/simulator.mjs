@@ -42,7 +42,7 @@ export async function simulator({
         sensorRadius: { get: () => sensor.radius ?? 1 },
         contact: { get: () => !!sensor.contact },
         // The slow pass can miss a switch that the fast pass found.
-        refTripZ: { get: () => (sim.machine.cur?.probe && sim.machine.cur.feed === 200 && sensor.slowTrip) || sensor.trip },
+        refTripZ: { get: () => (sim.machine.cur?.probe && sim.machine.cur.feed < 400 && sensor.slowTrip) || sensor.trip },
     });
     const trace = {
         bytes: [], lines: [], realtime: [], acked: [], states: [],
@@ -69,7 +69,11 @@ export async function simulator({
             trace.states.push(state);
         });
     }
-    return { port: await sim.listen(port), trace, close: sim.close };
+    return {
+        port: await sim.listen(port), trace, close: sim.close,
+        // The work zero comes with every tenth status report. Make the next one nine reports away.
+        delayWorkZero: () => { sim.machine.rptCount = 0; },
+    };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
