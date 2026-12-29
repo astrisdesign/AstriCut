@@ -310,8 +310,11 @@ export async function setupCase(page, sim, sensor, machineFile) {
     await page.locator('#wcs').selectOption('G54');
     await click('[data-jog="X−"]');
     await waitText('position', 'X -4.040');
+    const jogged = sim.trace.lines.length;
     await measure('update');
     await accept();
+    // The note still reads "Work Z updated" from the last cycle until this one starts.
+    await settle(() => sim.trace.lines.slice(jogged).includes('G53 G0 X-1.5 Y-1.5'), 'traverse');
     await waitText('probe-note', 'Work Z updated');
     await retracted();
     const path = sim.trace.lines
