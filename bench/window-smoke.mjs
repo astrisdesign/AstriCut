@@ -84,7 +84,7 @@ try {
     await page.locator('#connect').click();
     await page.waitForFunction(() => document.getElementById('machine').textContent === 'Idle');
     await page.locator('#run').click();
-    await page.waitForFunction(() => document.getElementById('job').textContent === 'Finished', null, {timeout:15000});
+    await page.waitForFunction(() => document.getElementById('job').textContent === 'Finished', null, {timeout:60000});
     console.log('Native window completed metric.nc over loopback Grbl TCP.');
     await page.locator('#connect').click();
     if (process.argv.includes('--hmr')) {

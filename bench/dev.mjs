@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { simulator } from './grbl.mjs';
+import { simulator } from '../emulator/simulator.mjs';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(import.meta.dirname, '..');
@@ -36,7 +36,7 @@ process.on('SIGINT', () => stop());
 try {
     for (const args of [['esbuild.config.js', '--prebuild-only'], ['esbuild.config.js', '--target=all'], ['bench/build-preview.cjs']])
         await finished(run(process.execPath, args));
-    simulator({ record: false });
+    await simulator({ record: false });
     run(process.execPath, ['bin/gsender', '-H', '127.0.0.1', '-p', '8106']);
     run(process.execPath, [path.join(root, 'node_modules/vite/bin/vite.js')], { cwd: 'src/app' });
     await Promise.all([

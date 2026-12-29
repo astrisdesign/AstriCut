@@ -30,7 +30,7 @@ else
     node esbuild.config.js --target=all
     node bench/build-preview.cjs
 fi
-node bench/grbl.mjs & pids+=($!)
+node emulator/simulator.mjs & pids+=($!)
 apiport=8106
 if $built; then apiport=5176; fi
 node bin/gsender -H 127.0.0.1 -p "$apiport" & pids+=($!)

@@ -10,7 +10,7 @@ import { displayUnitsCase } from './display-units-case.mjs';
 import { setupCase } from './shapeoko-case.mjs';
 import { packagedCase, writeConfig } from './packaged-case.mjs';
 import { jogCase, keyCase, lockCase, spindleCase } from './jog-case.mjs';
-import { simulator } from './grbl.mjs';
+import { simulator } from '../emulator/simulator.mjs';
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, label, timeout = 8000) {
@@ -122,17 +122,16 @@ try {
                 'power cut': 'power',
                 'pendant hold': 'pendant',
             }[name];
-            const options = { sensor: { trip: -3.5, x: -1.5, y: -1.5 }, fault, locked: name === 'homing lock', homing: name === 'homing lock' ? 2500 : 120, split: name === 'split replies', delay: 18 };
+            const options = { sensor: { trip: -3.5, x: -1.5, y: -1.5 }, fault, locked: name === 'homing lock', split: name === 'split replies', speed: name === 'homing lock' ? 1 : 10 };
             const packaged = exe && await packagedCase(exe, options, port, simPort);
             const configDir = packaged ? packaged.configDir : path.join(profile, 'config-' + round + name.replaceAll(' ', '-'));
             if (!packaged) writeConfig(configDir, simPort);
             const machineFile = path.join(configDir, 'machines', 'simulator.json');
             const sensor = packaged ? packaged.sensor : options.sensor;
-            const sim = packaged ? packaged.sim : simulator({ ...options, port: simPort });
+            const sim = packaged ? packaged.sim : await simulator({ ...options, port: simPort });
             const launchApi = () => start(process.execPath, ['bin/gsender', '-H', '127.0.0.1', '-p', '8106'], process.cwd(), { ASTRICUT_CONFIG_DIR: configDir });
             let api;
             if (!packaged) {
-                await once(sim.server, 'listening');
                 api = launchApi();
             }
             const page = packaged ? packaged.page : await browser.newPage({ viewport: { width: 800, height: 630 } });
@@ -214,6 +213,7 @@ try {
                                 (await job()).includes('Line 4: ' + lines[2]),
                             'line number and text',
                         );
+                        await sim.refresh?.();
                         const n = moves().length;
                         await delay(350);
                         assert.equal(moves().length, n);
@@ -223,6 +223,7 @@ try {
                                 (await job()).includes('Buffered moves'),
                             'alarm warning',
                         );
+                        await sim.refresh?.();
                         const n = moves().length;
                         await delay(350);
                         assert.equal(moves().length, n);
@@ -259,6 +260,7 @@ try {
                     } else if (name === 'power cut') {
                         await until(async () => (await page.locator('#machine').innerText()) === 'No status', 'stale status');
                         await until(async () => (await job()).includes('interrupted'), 'boot interruption');
+                        await sim.refresh?.();
                         const n = moves().length;
                         await delay(500);
                         assert.equal(moves().length, n);
@@ -276,6 +278,7 @@ try {
                         // One line can be on the wire when the hold arrives.
                         await until(async () => (await job()) === 'Job paused', 'hold shown');
                         await delay(150);
+                        await sim.refresh?.();
                         const n = moves().length;
                         await delay(350);
                         assert.equal(moves().length, n);
