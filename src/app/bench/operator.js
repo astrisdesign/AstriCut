@@ -290,14 +290,28 @@ function rowText(i, marked = false) {
     const number = String(i + 1).padStart(String(source.length).length, ' ');
     return (marked ? '▸ ' : '  ') + number + '  │  ' + source[i];
 }
-const selectTab = (programTab) => {
-    $('program-body').hidden = !programTab;
-    $('traffic-body').hidden = programTab;
-    $('traffic-tab').setAttribute('aria-pressed', String(!programTab));
-    $('program-tab').setAttribute('aria-pressed', String(programTab));
-};
-$('traffic-tab').onclick = () => selectTab(false);
-$('program-tab').onclick = () => selectTab(true);
+const tabs = [$('traffic-tab'), $('program-tab')];
+function selectTab(active) {
+    for (const tab of tabs) {
+        const selected = tab === active;
+        tab.setAttribute('aria-selected', String(selected));
+        tab.tabIndex = selected ? 0 : -1;
+        $(tab.getAttribute('aria-controls')).hidden = !selected;
+    }
+}
+for (const tab of tabs) {
+    tab.onclick = () => selectTab(tab);
+    tab.onkeydown = (event) => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        const next = { Home: tabs[0], End: tabs[1], ArrowLeft: tabs[1 - tabs.indexOf(tab)],
+            ArrowRight: tabs[1 - tabs.indexOf(tab)] }[event.key];
+        if (!next) return;
+        event.preventDefault();
+        event.stopPropagation();
+        selectTab(next);
+        next.focus();
+    };
+}
 function markLive(index) {
     if (index === live) return;
     if (list.options[live]) {

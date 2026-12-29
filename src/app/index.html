@@ -174,10 +174,13 @@
             </details>
           </div>
           <div id="traffic">
+            <div class="program-tabs" role="tablist" aria-label="Controller views">
+              <button id="traffic-tab" role="tab" aria-controls="traffic-body" aria-selected="true" aria-label="Controller traffic"><span class="traffic-prefix">Controller </span>traffic</button>
+              <button id="program-tab" role="tab" aria-controls="program-body" aria-selected="false" tabindex="-1">Program</button>
+            </div>
             <details data-panel="traffic" open>
-              <summary><span class="controller-open">Controller</span><span class="controller-closed">Controller traffic</span> <button id="clear">Clear</button></summary>
-              <div class="program-tabs"><button id="traffic-tab" aria-pressed="true">Controller traffic</button><button id="program-tab" aria-pressed="false">Program</button></div>
-              <div id="traffic-body">
+              <summary><span class="controller-label">Controller traffic</span> <button id="clear">Clear</button></summary>
+              <div id="traffic-body" role="tabpanel" aria-labelledby="traffic-tab">
               <button id="error-detail" hidden></button
               ><code id="source-line" hidden></code>
               <pre id="log" aria-live="off"></pre>
@@ -189,7 +192,7 @@
                   disabled
                 ><button id="send" disabled>Send</button>
               </form></div>
-              <section id="program-body" hidden>
+              <section id="program-body" role="tabpanel" aria-labelledby="program-tab" hidden>
                 <select size="8" id="program-lines" aria-label="Program lines"></select>
                 <div class="program-actions"><button id="line-resume" disabled>Resume</button><button id="follow-line" hidden>Follow live</button><small id="line-state"></small></div>
               </section>

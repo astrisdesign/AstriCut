@@ -25,6 +25,25 @@ export async function lineResumeCase(page, sim, abort) {
     assert.equal(await list.evaluate(el => el.selectedIndex), 7);
     await page.locator('#line-resume:enabled').waitFor();
     await shot('program-selection');
+    const programTab = page.getByRole('tab', { name: 'Program' });
+    const trafficTab = page.getByRole('tab', { name: 'Controller traffic' });
+    await programTab.focus();
+    await programTab.press('ArrowLeft');
+    assert.equal(await trafficTab.getAttribute('aria-selected'), 'true');
+    assert(await page.locator('#log').innerText());
+    await shot('controller-traffic');
+    for (const [width, height] of [[800, 630], [561, 630], [540, 410], [1440, 960]]) {
+        await page.setViewportSize({ width, height });
+        const [traffic, program, clear, gear, body] = await Promise.all(
+            [trafficTab, programTab, page.locator('#clear'), page.locator('#traffic .cog'),
+                page.locator('#traffic-body')].map(el => el.boundingBox()));
+        assert(traffic.x + traffic.width <= program.x + 1);
+        assert(program.x + program.width <= clear.x && clear.x + clear.width <= gear.x, JSON.stringify({width, traffic, program, clear, gear}));
+        assert(traffic.y + traffic.height <= body.y + 1, 'tabs fit in the disclosure header');
+    }
+    await trafficTab.press('ArrowRight');
+    assert.equal(await programTab.getAttribute('aria-selected'), 'true');
+    assert.equal(await list.evaluate(el => el.selectedIndex), 7);
     const resume = async () => {
         await page.locator('#line-resume').click();
         await page.locator('#ask-yes').click();
