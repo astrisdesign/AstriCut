@@ -304,6 +304,7 @@ async function goToCase(page, sim, { wait, until, jogs, cancels, settled }) {
     await page.locator('#wcs').selectOption('Machine');
     await until(async () => (await page.locator('#wx').inputValue()) === '-20.000', 'machine X');
     assert.match(await page.locator('#goto small').first().innerText(), /^Go To · Machine \(mm\)$/);
+    assert.doesNotMatch(await page.locator('#job').innerText(), /must be a number/);
     for (const id of ['#zero', '#go-xy', '[data-zero="X"]']) assert(await page.locator(id).isDisabled(), id);
     await type('x', '5').catch(() => {});
     await page.keyboard.press('x');

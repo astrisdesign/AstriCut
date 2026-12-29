@@ -232,6 +232,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
         }
         sensor.trip = trip;
         count = writes().length;
+        const sent = sim.trace.lines.length;
         await measure('update');
         await waitText('probe-note', 'Work Z updated');
         await settle(
@@ -242,6 +243,8 @@ export async function setupCase(page, sim, sensor, machineFile) {
         assert(sim.trace.lines.lastIndexOf('G20') > sim.trace.lines.lastIndexOf(writes().at(-1)));
         assert.equal(writes().length, count + 1);
         assert.equal(writes().at(-1), 'G10 L20 P0 Z-102.081');
+        // Already over the BitSetter: a traverse that goes nowhere costs seconds.
+        assert(!sim.trace.lines.slice(sent).some((line) => line.startsWith('G53 G0 X')));
         if (trip === -154.8)
             assert(sim.trace.lines.includes('G91 G38.2 Z-4.000 F100'));
         await retracted();

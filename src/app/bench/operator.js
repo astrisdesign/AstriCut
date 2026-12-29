@@ -1000,11 +1000,12 @@ function advanceProbe(pos) {
         return;
     }
     if (modal.units !== 'G21' || modal.distance !== 'G90') return;
-    if (p.stage === 'clearance' && at('z', p.clearance) && !status.pinState?.P) {
+    const clear = at('z', p.clearance) && !status.pinState?.P;
+    if (p.stage === 'clearance' && clear && !overSetter) {
         p.stage = 'traverse';
         note = 'Moving to the BitSetter';
         cmd('gcode', 'G53 G0 X' + p.x + ' Y' + p.y);
-    } else if (p.stage === 'traverse' && overSetter && at('z', p.clearance) && !status.pinState?.P) {
+    } else if (['clearance', 'traverse'].includes(p.stage) && clear && overSetter) {
         p.stage = 'approach';
         note = 'Lowering to the approach height';
         cmd('gcode', 'G53 G0 Z' + p.approach);
@@ -1266,6 +1267,7 @@ $('wcs').onchange = () => {
     if (available()) {
         showMachine = $('wcs').value === 'Machine';
         pending = null;
+        notice = '';
         $('goto-note').textContent = '';
         if (!showMachine) cmd('gcode', $('wcs').value);
         renderCoordinates();
@@ -1490,6 +1492,7 @@ document.querySelectorAll('[data-probe]').forEach(
                 stage: 'clearance',
             };
             note = 'Retracting to clearance';
+            notice = '';
             cmd('gcode', ['G21 G90', 'G53 G0 Z' + probe.clearance]);
             timer = setTimeout(() => $('stop').click(), 180000);
             render();
