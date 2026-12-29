@@ -235,6 +235,13 @@ export async function setupCase(page, sim, sensor, machineFile) {
             await runInchFile('inch-second.nc');
             assert.equal(sim.trace.lines.filter((line) => line === '$H').length, homesBeforeFiles);
         }
+        if (trip === -103.0) {
+            // Raise the tool before fitting a much longer one, or it would already press the switch.
+            await page.locator('#goto-z').fill(String(-5 - zero()));
+            await click('#go');
+            await waitText('position', 'Z -5.000');
+            await waitText('machine', 'Idle');
+        }
         sensor.trip = trip;
         count = writes().length;
         await measure('update');

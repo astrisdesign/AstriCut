@@ -213,6 +213,7 @@ try {
                                 (await job()).includes('Line 4: ' + lines[2]),
                             'line number and text',
                         );
+                        await sim.refresh?.();
                         const n = moves().length;
                         await delay(350);
                         assert.equal(moves().length, n);
@@ -222,6 +223,7 @@ try {
                                 (await job()).includes('Buffered moves'),
                             'alarm warning',
                         );
+                        await sim.refresh?.();
                         const n = moves().length;
                         await delay(350);
                         assert.equal(moves().length, n);
@@ -258,6 +260,7 @@ try {
                     } else if (name === 'power cut') {
                         await until(async () => (await page.locator('#machine').innerText()) === 'No status', 'stale status');
                         await until(async () => (await job()).includes('interrupted'), 'boot interruption');
+                        await sim.refresh?.();
                         const n = moves().length;
                         await delay(500);
                         assert.equal(moves().length, n);
@@ -275,6 +278,7 @@ try {
                         // One line can be on the wire when the hold arrives.
                         await until(async () => (await job()) === 'Job paused', 'hold shown');
                         await delay(150);
+                        await sim.refresh?.();
                         const n = moves().length;
                         await delay(350);
                         assert.equal(moves().length, n);

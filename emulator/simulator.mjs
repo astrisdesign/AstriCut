@@ -1,7 +1,6 @@
 // The Shapeoko 5 Pro emulator (grblsim.js) as AstriCut starts it: in the app's simulator
 // mode, in development and in the acceptance cases, which add a trace and faults.
-import { realpathSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import grblsim from './grblsim.js';
 
 const axes = (p) => ({ X: p.x, Y: p.y, Z: p.z });
@@ -73,7 +72,7 @@ export async function simulator({
     return { port: await sim.listen(port), trace, close: sim.close };
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const args = process.argv.slice(2);
     const sim = await simulator({
         fault: args.find((arg) => ['error', 'alarm', 'drop', 'power', 'pendant'].includes(arg)),

@@ -16,6 +16,7 @@ assert.deepEqual(listeners(), []);
 for (let round = 1; round <= 2; round++) {
     const app = await _electron.launch({ executablePath: exe, args: [], env: {
         ...process.env, PATH: process.env.ASTRICUT_RUNTIME_PATH || process.env.PATH, ASTRICUT_TEST_PROFILE: profile, USERPROFILE: profile, HOME: profile,
+        ASTRICUT_SIM_SPEED: '20',
     } });
     try {
         const window = await app.firstWindow({ timeout: 20000 });
