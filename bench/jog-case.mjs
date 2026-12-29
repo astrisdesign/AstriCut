@@ -192,6 +192,19 @@ async function panelCase(page) {
         await page.locator('summary', { hasText: name }).click({ position: { x: 20, y: 10 } });
         await page.locator(content).waitFor();
     }
+    // Every panel open: the side panel scrolls to the whole MDI row and a readable log.
+    for (const [width, height] of [[1440, 900], [1250, 760], [800, 630]]) {
+        await page.setViewportSize({ width, height });
+        const cut = await page.evaluate(() => {
+            const aside = document.querySelector('aside');
+            aside.scrollTop = aside.scrollHeight;
+            const bottom = (el) => el.getBoundingClientRect().bottom;
+            return { mdi: bottom(document.querySelector('#mdi')) - Math.min(bottom(document.querySelector('.link')), bottom(aside)),
+                log: document.querySelector('#log').clientHeight };
+        });
+        assert(cut.mdi <= 0.5, 'MDI row clipped by ' + cut.mdi + ' at ' + width + 'x' + height);
+        assert(cut.log >= 80, 'log height ' + cut.log + ' at ' + width + 'x' + height);
+    }
 }
 
 export async function keyCase(page, sim) {

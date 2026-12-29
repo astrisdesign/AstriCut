@@ -152,12 +152,13 @@ output {
     min-height: 2.6rem;
     color: #e3c9bd;
 }
-/* Open traffic fills the height left in the side panel. */
+/* Open traffic fills the height left in the side panel. Without room the side
+   panel scrolls, so this never shrinks below its contents. */
 .link:has(#traffic > [open]) {
-    flex: 1;
+    flex: 1 0 auto;
 }
 #traffic:has(> [open]) {
-    flex: 1;
+    flex: 1 0 auto;
     display: flex;
     min-height: 190px;
 }
@@ -178,7 +179,7 @@ output {
 pre {
     height: 7rem;
     max-height: 24vh;
-    flex: 1;
+    flex: 1 0 7rem;
     overflow: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
