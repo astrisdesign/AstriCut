@@ -393,8 +393,9 @@ select {
     border: 1px solid #535d60;
     border-radius: 5px;
     background: #1c2225;
-    /* Sized so the longest reading, such as -1237.000 or -48.11024, fits at any bar width. */
-    font-size: clamp(0.85rem, 6cqi - 1.1rem, 2.4rem);
+    /* Sized so the longest reading, such as -1237.000 or -48.11024, fits at any bar width,
+       also in a fixed-width font wider than Consolas. */
+    font-size: clamp(0.75rem, 5.5cqi - 1rem, 2.4rem);
 }
 .axes .axis label {
     display: flex;
