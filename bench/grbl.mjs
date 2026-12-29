@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const profile = [ './config/machines/simulator.json', '../config/machines/simulator.json' ]
     .map((name) => fileURLToPath(new URL(name, import.meta.url)))
     .flatMap((file) => { try { return [JSON.parse(readFileSync(file, 'utf8'))]; } catch { return []; } })[0];
-const settings = { $10: 255, ...profile.controllerSettings };
+const settings = { $10: 255, $30: 24000, $31: 0, ...profile.controllerSettings };
 
 // Each connection has its own receive queue. Motion completes after its ack.
 export function simulator({
@@ -42,7 +42,10 @@ export function simulator({
         // Jogs take their real duration and can be cancelled part way.
         let jogs = [],
             slowing = 0,
-            homingQuery = false;
+            homingQuery = false,
+            spindle = 0,
+            rpm = 0,
+            spindleHeld = false;
         const position = { X: 0, Y: 0, Z: 0 };
         const offsets = Array.from({ length: 6 }, () => ({ X: 0, Y: 0, Z: 0 }));
         trace.offsets = offsets;
@@ -98,7 +101,7 @@ export function simulator({
                     mode +
                     '|MPos:' +
                     xyz +
-                    '|FS:0,0|WCO:' +
+                    '|FS:0,' + (spindleHeld ? 0 : spindle) + '|WCO:' +
                     Object.values(offsets[workspace]).join(',') +
                     '|Ov:' +
                     overrides.join(',') +
@@ -138,7 +141,11 @@ export function simulator({
                 }
                 return;
             }
-            if (mode === 'Alarm' && !cmd.startsWith('$')) return reply('error:9');
+            if (cmd === '$X' && mode === 'Alarm') mode = 'Idle';
+            if (mode === 'Alarm' && (!cmd.startsWith('$') || cmd.startsWith('$J'))) return reply('error:9');
+            if (/\bS\d/.test(cmd)) rpm = Number(/\bS(\d+)/.exec(cmd)[1]);
+            if (/\bM3\b/.test(cmd)) spindle = rpm;
+            if (/\bM5\b/.test(cmd)) spindle = 0;
             if (/^\$J=/.test(cmd)) {
                 if (!['Idle', 'Jog'].includes(mode)) return reply('error:8');
                 count++;
@@ -254,7 +261,7 @@ export function simulator({
                         (units === 1 ? 'G21' : 'G20') +
                         ' ' +
                         (relative ? 'G91' : 'G90') +
-                        ' G94 M5 M9 T0 F0 S0]',
+                        ' G94 ' + (spindle ? 'M3' : 'M5') + ' M9 T0 F0 S' + rpm + ']',
                 );
             if (cmd === '$$') {
                 for (const [name, value] of Object.entries(settings)) reply(name + '=' + value);
@@ -294,10 +301,17 @@ export function simulator({
                         status();
                     }
                     if (b === 33) {
-                        mode = 'Hold:0';
+                        if (mode === 'Jog') {
+                            moveJogs();
+                            jogs = [];
+                            target = { ...position };
+                        } else if (['Idle', 'Run'].includes(mode)) mode = 'Hold:0';
                         status();
                     }
-                    if (b === 126) {
+                    // Stops the spindle in a hold, and starts it again.
+                    if (b === 158 && mode === 'Hold:0' && spindle) spindleHeld = !spindleHeld;
+                    if (b === 126 && mode === 'Hold:0') {
+                        spindleHeld = false;
                         mode = pending.length ? 'Run' : 'Idle';
                         status();
                     }
@@ -312,15 +326,19 @@ export function simulator({
                         }
                     }
                     if (b === 24) {
+                        // Only a reset at rest keeps the position.
+                        const moving = ['Home', 'Run', 'Jog'].includes(mode);
                         if (mode === 'Home') reply('ALARM:6');
-                        else if (['Run', 'Jog'].includes(mode)) reply('ALARM:3');
+                        else if (moving) reply('ALARM:3');
                         if (mode === 'Jog') moveJogs();
                         pending = [];
                         jogs = [];
                         homingQuery = false;
                         bytes = 0;
-                        mode = 'Idle';
-                        homed = false;
+                        if (moving) homed = false;
+                        mode = moving || mode === 'Alarm' ? 'Alarm' : 'Idle';
+                        spindle = rpm = 0;
+                        spindleHeld = false;
                         relative = false;
                         units = 1;
                         workspace = 0;
@@ -328,6 +346,7 @@ export function simulator({
                         pin = false;
                         target = { ...position };
                         banner();
+                        if (mode === 'Alarm') reply("[MSG:'$H'|'$X' to unlock]");
                     }
                 } else if (b === 10 || b === 13) {
                     if (!line) continue;

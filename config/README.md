@@ -26,12 +26,14 @@ One file per machine. `id` must match the file name. Lengths are millimetres in 
 
 ## Key bindings: `keybindings.json`
 
-Each entry maps a key to an action. Keys use the browser's [`KeyboardEvent.key`](https://developer.mozilla.org/docs/Web/API/UI_Events/Keyboard_event_key_values) names; letters are not case-sensitive. Number-pad keys match the character they type. Keys are ignored while you type in a field, while a prompt is open, and with Ctrl, Alt or the Windows key held.
+Each entry maps a key to an action. Keys use the browser's [`KeyboardEvent.key`](https://developer.mozilla.org/docs/Web/API/UI_Events/Keyboard_event_key_values) names; letters are not case-sensitive. Number-pad keys match the character they type. `Space` is the space bar. Combinations are written like `Shift+Alt+S`; Shift needs Ctrl or Alt with it. Keys are ignored while a prompt is open, and plain keys while you type in a field. `pause` always works while a job runs.
 
 | Action | Effect |
 |---|---|
 | `home` | Home all axes, after a prompt |
 | `zero-x`, `zero-y`, `zero-z`, `zero-all` | Zero the active work system at the current position, after a prompt |
 | `jog-x-minus`, `jog-x-plus`, `jog-y-minus`, `jog-y-plus`, `jog-z-minus`, `jog-z-plus` | Jog that way: while held in continuous mode, one step per press in step mode. An X and a Y key together jog at 45° |
+| `pause` | Pause the job and stop the spindle. With no job running, stop a jog and the spindle |
+| `spindle` | Turn the spindle on at the speed in the Spindle RPM field, or off |
 | `jog-mode` | Switch between continuous and step jogging |
 | `jog-speed-1` … `jog-speed-9` | Select that entry of `jogSpeeds` |

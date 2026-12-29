@@ -72,5 +72,6 @@ if (!app.requestSingleInstanceLock()) {
             require('electron').dialog.showErrorBox('AstriCut startup failed', error.message);
         app.exit(1);
     });
-    app.on('window-all-closed', () => app.quit());
+    // The server gets time to stop a spindle that is still on.
+    app.on('window-all-closed', () => setTimeout(() => app.quit(), 600));
 }

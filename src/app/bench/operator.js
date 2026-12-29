@@ -15,8 +15,12 @@ let connected = false,
     heartbeatTimer,
     fault = '',
     waiting = false;
-let jobFaulted = false,
-    awaitingReset = false;
+let awaitingReset = false,
+    resetTimer,
+    // An alarm lost the position. Blocks Start, never jogging.
+    lost = false,
+    // Resuming: the spindle is getting up to speed.
+    spindleWait = false;
 let config = { machines: [], bindings: {}, problems: [] },
     machineProfile = null,
     speed = null,
@@ -26,7 +30,8 @@ let status = {},
     modal = {},
     referenced = false,
     homed = false,
-    homing = false;
+    homing = false,
+    homingSince = 0;
 let notice = '';
 let probe,
     pending,
@@ -46,16 +51,18 @@ const readyForMotion = () =>
     connected &&
     !running() &&
     !statusStale &&
-    !fault &&
+    !awaitingReset &&
     machine === 'Idle' &&
     !probe &&
     !homing;
 const available = () => readyForMotion() && !jogging;
+// Jogging is never locked out by a fault, an alarm or a missing home position.
+// It waits only while a program, homing or probing moves the machine.
 const canJog = () =>
-    Boolean(speed) && !pending && !$('ask').open && !jogging?.goTo &&
-    (available() ||
-        (jogging && !jogging.stopping && !jogging.held && connected && !running() &&
-            !statusStale && !fault && !probe && ['Idle', 'Jog'].includes(machine)));
+    Boolean(speed) && connected && !statusStale && !running() && !probe && !homing && !awaitingReset &&
+    !$('ask').open && !jogging?.goTo && !jogging?.stopping && !jogging?.held &&
+    ['Idle', 'Jog', 'Alarm'].includes(machine);
+const spindleSpeed = () => Number(status.spindle) || 0;
 let inches = localStorage.getItem('astricut.displayUnits') === 'in';
 const unit = () => inches ? 'in' : 'mm';
 const factor = () => inches ? 25.4 : 1;
@@ -303,12 +310,14 @@ function render() {
         machine !== 'Idle' ||
         running() ||
         !!fault ||
+        lost ||
+        awaitingReset ||
         !!probe ||
         homing ||
         !!pending;
     const run = $('run');
     run.textContent =
-        workflow === 'running'
+        workflow === 'running' || spindleWait
             ? 'Pause'
             : workflow === 'paused'
               ? 'Resume'
@@ -319,7 +328,7 @@ function render() {
             ? 'Pause · controlled deceleration, not a stop'
             : run.textContent;
     run.disabled =
-        workflow === 'running'
+        workflow === 'running' || spindleWait
             ? !connected
             : workflow === 'paused'
               ? // Grbl ignores cycle start until the hold completes (Hold:0).
@@ -332,7 +341,6 @@ function render() {
     $('stop').disabled = !connected;
     $('home').disabled =
         awaitingReset ||
-        jobFaulted ||
         !!jogging ||
         statusStale ||
         !connected ||
@@ -347,6 +355,16 @@ function render() {
     // Stay enabled through a jog, or the browser drops the button release.
     for (const el of document.querySelectorAll('[data-jog]'))
         el.disabled = !(canJog() || jogging) || (el.dataset.jog === 'Z−' && probeContact);
+    // A program's speed shows while it runs. Otherwise the field holds the speed to start with.
+    const spinning = spindleSpeed() > 0;
+    $('spindle-rpm').disabled = running();
+    if (document.activeElement !== $('spindle-rpm'))
+        $('spindle-rpm').value = running() && spinning ? Math.round(spindleSpeed()) : spindleRpm || '';
+    $('spindle-toggle').textContent = spinning ? 'On' : 'Off';
+    $('spindle-toggle').title = 'Turn the spindle ' + (spinning ? 'off' : 'on');
+    $('spindle-toggle').setAttribute('aria-label', 'Spindle: ' + $('spindle-toggle').textContent);
+    $('spindle-toggle').setAttribute('aria-pressed', String(spinning));
+    $('spindle-toggle').disabled = !available() && !(jogging && canStopJog());
     $('goto-wcs').textContent = $('wcs').value;
     $('go').textContent = jogging?.goTo ? 'Cancel' : 'Go';
     $('go').disabled = !jogging?.goTo && !available();
@@ -388,9 +406,11 @@ function render() {
         fault ||
         notice ||
         (running()
-            ? 'Job ' + (waiting ? 'awaiting controller Idle' : workflow)
+            ? spindleWait ? 'Spindle starting · the job continues in 5 seconds'
+                : 'Job ' + (waiting ? 'awaiting controller Idle' : workflow)
             : [
                   sessionStorage.getItem('astricut.finished'),
+                  lost && connected && 'Position lost: home before starting a job',
                   (program.toolChange || connected) && programBlocker(),
               ].filter(Boolean).join(' · ') ||
               (!connected
@@ -442,6 +462,7 @@ function interrupt(reason) {
     releaseAll();
     jogging = null;
     controllerSettings = rates = {};
+    spindleWait = awaitingReset = false;
     warnMachine();
     clearTimeout(heartbeatTimer);
     statusStale = true;
@@ -475,7 +496,64 @@ $('jog-speed').onchange = () => {
     selectSpeed($('jog-speed').value);
     $('jog-speed').blur();
 };
+// Spindle. The controller's reported speed decides between On and Off.
+let spindleRpm = Number(localStorage.getItem('astricut.spindleRpm')) || 0;
+const canStopJog = () => connected && !statusStale && !running() && !homing && !awaitingReset;
+function readRpm() {
+    const text = $('spindle-rpm').value.trim();
+    const [low, high] = [Number(controllerSettings.$31) || 0, Number(controllerSettings.$30) || Infinity];
+    const rpm = Number(text);
+    if (!/^\d+$/.test(text) || rpm < Math.max(1, low) || rpm > high) {
+        notice = 'Spindle RPM must be a whole number' + (Number.isFinite(high) ? ' from ' + Math.max(1, low) + ' to ' + high : '') + '.';
+        return 0;
+    }
+    notice = '';
+    spindleRpm = rpm;
+    localStorage.setItem('astricut.spindleRpm', String(rpm));
+    return rpm;
+}
+async function setSpindle(on) {
+    const rpm = on && readRpm();
+    // Give the keyboard back to the jog keys.
+    document.activeElement?.blur();
+    if (on && !rpm) return render();
+    if (!on) cancel();
+    await jogDone();
+    if (available()) cmd('gcode', on ? 'S' + rpm + ' M3' : 'M5');
+    render();
+}
+$('spindle-toggle').onclick = () => {
+    $('spindle-toggle').blur();
+    setSpindle(!spindleSpeed());
+};
+$('spindle-rpm').onchange = () => {
+    if ($('spindle-rpm').value.trim() && readRpm() && spindleSpeed() && !running()) setSpindle(true);
+    render();
+};
+$('spindle-rpm').onkeydown = (e) => {
+    if (e.key === 'Enter') $('spindle-rpm').blur();
+    if (e.key === 'Escape') {
+        $('spindle-rpm').value = spindleRpm || '';
+        $('spindle-rpm').blur();
+    }
+};
+socket.on('spindle:wait', (state) => {
+    spindleWait = state === true;
+    if (state === 'failed') notice = 'The spindle did not start, so the job stays paused. Resume tries again.';
+    else if (state) notice = '';
+    render();
+});
+// Pause a running job. Otherwise stop a jog and the spindle.
+function pause() {
+    if (workflow === 'running' || spindleWait) return cmd('gcode:pause');
+    if (running()) return;
+    releaseAll();
+    cancel();
+    if (spindleSpeed()) setSpindle(false);
+}
 const describe = {
+    pause: () => 'Pause, and stop the spindle',
+    spindle: () => 'Spindle on / off',
     home: () => 'Home all axes',
     'zero-all': () => 'Zero all axes',
     'jog-mode': () => 'Continuous / step jog',
@@ -491,7 +569,7 @@ function actionLabel(action) {
 function showBindings() {
     const byAction = new Map();
     for (const [key, action] of Object.entries(config.bindings))
-        byAction.set(action, [...(byAction.get(action) || []), key.length === 1 ? key.toUpperCase() : key.replace('Arrow', '')]);
+        byAction.set(action, [...(byAction.get(action) || []), key === ' ' ? 'Space' : key.replace('Arrow', '').replace(/(^|\+)([a-z])$/, (_, plus, letter) => plus + letter.toUpperCase())]);
     $('key-help').replaceChildren(...[...byAction].flatMap(([action, keys]) => {
         const key = document.createElement('b'), label = document.createElement('span');
         key.textContent = keys.join('  ');
@@ -523,7 +601,8 @@ function warnMachine() {
 }
 socket.on('controller:settings', (_, reported) => {
     controllerSettings = reported?.settings || {};
-    rates = Object.fromEntries(AXES.map((axis, i) => [axis, Number(controllerSettings['$11' + i])]));
+    rates = Object.fromEntries(AXES.map((axis, i) =>
+        [axis, Number(controllerSettings['$11' + i] ?? machineProfile?.controllerSettings?.['$11' + i])]));
     warnMachine();
 });
 socket.on('connect', () => {
@@ -537,6 +616,28 @@ socket.on('task:error', (reason) => {
 });
 socket.on('disconnect', () => interrupt('Server disconnected'));
 socket.on('serialport:close', () => interrupt('Controller disconnected'));
+// Homing is over when the controller answers again, at the home position.
+function checkHomed() {
+    if (
+        homing &&
+        // A report from before $H can still be on its way.
+        Date.now() - homingSince > 300 &&
+        machine === 'Idle' &&
+        ['x', 'y', 'z'].every(
+            (a) => Math.abs(Number(status.mpos?.[a]) - machineProfile.home[a]) < 0.02,
+        )
+    ) {
+        homing = false;
+        homed = referenced = true;
+        lost = false;
+        // An interrupted probe leaves relative mode on.
+        if (modal.distance === 'G91') cmd('gcode', 'G90');
+        clearTimeout(timer);
+        fault = '';
+        $('error-detail').hidden = $('source-line').hidden = true;
+        note = 'Homed';
+    }
+}
 socket.on('controller:heartbeat', (contact) => {
     const changed = probeContact !== contact;
     probeContact = contact;
@@ -550,14 +651,17 @@ socket.on('controller:heartbeat', (contact) => {
         render();
     }, 1500);
     // Grbl rounds to whole motor steps, so a settled jog may miss its target slightly.
-    if (jogging && machine === 'Idle' && Date.now() - jogging.sent > 700) {
+    if (jogging && ['Idle', 'Alarm'].includes(machine) && Date.now() - jogging.sent > 700) {
         jogging = null;
         render();
     }
-    if (recovered || changed) render();
+    const waitingForHome = homing;
+    checkHomed();
+    if (recovered || changed || waitingForHome !== homing) render();
 });
 socket.on('controller:state', (_, state) => {
     connected = true;
+    const before = machine;
     machine = state?.status?.activeState || '';
     status = state.status || {};
     modal = state.parserstate?.modal || {};
@@ -568,24 +672,11 @@ socket.on('controller:state', (_, state) => {
                 '[data-override="' + key + 'Override"]',
             ).value = status.ov[i];
     }
-    if (
-        homing &&
-        machine === 'Idle' &&
-        ['x', 'y', 'z'].every(
-            (a) => Math.abs(Number(status.mpos?.[a]) - machineProfile.home[a]) < 0.02,
-        )
-    ) {
-        homing = false;
-        homed = referenced = true;
-        clearTimeout(timer);
-        fault = '';
-        $('error-detail').hidden = $('source-line').hidden = true;
-        note = 'Homed';
-    }
+    checkHomed();
     // A report sent before $H can still read Alarm. A failed homing sends its own ALARM line.
     if (machine === 'Alarm' && !homing) {
-        referenced = false;
-        invalidateSetup('Alarm. Inspect the machine and home again.');
+        referenced = waiting = false;
+        invalidateSetup('Not homed');
     }
     const pos = status.mpos;
     renderCoordinates();
@@ -601,7 +692,8 @@ socket.on('controller:state', (_, state) => {
         saveTool();
     }
     if (probe && machine === 'Idle') advanceProbe(pos);
-    if (fault || !['Idle', 'Jog', 'Run'].includes(machine)) leave();
+    // Only on the change: a jog may be unlocking an alarm that is still reported.
+    if (machine !== before && !['Idle', 'Jog', 'Run'].includes(machine)) leave();
     if (jogging?.target && machine === 'Idle' &&
         AXES.every((a) => jogging.target[a] === undefined || Math.abs(Number(pos?.[a]) - jogging.target[a]) < 0.02))
         jogging = null;
@@ -631,7 +723,7 @@ socket.on('workflow:state', (state) => {
         connected = true;
         sessionStorage.setItem('astricut.active', '1');
     }
-    if (wasRunning && state === 'idle' && !fault) {
+    if (wasRunning && state === 'idle' && !fault && !awaitingReset) {
         waiting = true;
         if (machine === 'Idle') finish();
     }
@@ -641,26 +733,40 @@ socket.on('workflow:state', (state) => {
 // After Stop that is expected and must not replace the Stopped message.
 const stopAlarm = (line) => awaitingReset && /^ALARM:[36]\b/i.test(line);
 socket.on('serialport:read', (line) => {
+    let stopped = false;
     // The server also reports the job lines it sends on this event.
     log((/^(ok|error|ALARM|Grbl |\[|<|\$\w+=)/i.test(line) ? '< ' : '> ') + line);
     if (/^Grbl /i.test(line)) {
-        const stopped = awaitingReset;
+        clearTimeout(resetTimer);
+        stopped = awaitingReset;
         awaitingReset = false;
-        if (stopped) loadingJob = null;
-        else if (running() || sessionStorage.getItem('astricut.active')) {
+        jogging = null;
+        if (stopped) {
+            loadingJob = null;
+            // The controller is ready again. Keep the reason, but lock nothing.
+            if (fault) sessionStorage.setItem('astricut.finished', fault);
+            fault = '';
+            waiting = false;
+            sessionStorage.removeItem('astricut.active');
+        } else if (running() || sessionStorage.getItem('astricut.active')) {
             fault = 'Controller reset · Job interrupted. Inspect and home again.';
             loadingJob = null;
             waiting = false;
             sessionStorage.removeItem('astricut.active');
         }
     }
-    if (/^Grbl /i.test(line) && !fault && (homed || probe || pending))
+    if (/^Grbl /i.test(line) && !stopped && !fault && (homed || probe || pending))
         fault = 'Controller reset. Inspect and home again.';
     // The server repeats its power-up lock note if a report from before $H still reads Alarm.
     if (homing && /^ALARM:Homing/i.test(line)) return;
-    if (/^(Grbl |ALARM:)/i.test(line)) referenced = false;
-    if (/^(Grbl |ALARM:|error:)/i.test(line))
-        invalidateSetup('Controller reset or fault. Home again.');
+    // A stop at rest keeps the position. An alarm or an unexpected reset does not.
+    if (/^(Grbl |ALARM:)/i.test(line) && !stopped) {
+        // Connecting can also greet with a reset. A failed probe (4, 5) knows where it is.
+        if (homed || referenced || running() || /^ALARM:(?![45]\b)/i.test(line)) lost = true;
+        referenced = false;
+        invalidateSetup('Not homed');
+    }
+    if (/^error:/i.test(line) && (probe || pending || homing)) invalidateSetup('Controller error');
     const hit = /^\[PRB:([-+\d.]+),([-+\d.]+),([-+\d.]+):([01])\]/.exec(line);
     if (probe && ['fast', 'slow'].includes(probe.stage) && hit) {
         const trip = Number(hit[3]);
@@ -682,7 +788,7 @@ socket.on('serialport:read', (line) => {
     if (/^Grbl /i.test(line)) render();
     if (/^ALARM:Homing/i.test(line)) {
         // Power-up lock: nothing has moved or failed yet.
-        notice = 'Home the machine to begin.';
+        notice = 'Not homed. Jogging works, but has no travel limits until you home.';
         render();
     } else if (/^ALARM:/i.test(line) && !stopAlarm(line)) {
         fault = line + ' · Buffered moves may still run.';
@@ -690,12 +796,13 @@ socket.on('serialport:read', (line) => {
     }
 });
 socket.on('job:fault', (reason) => {
-    jobFaulted = true;
-    invalidateSetup(reason);
+    // The server stops the machine and resets the controller.
+    if (reason !== 'Controller reset') expectReset();
+    loadingJob = null;
     if (!fault)
         fault =
             reason +
-            ' · Job interrupted. Buffered moves may still run. Disconnect and reconnect to recover.';
+            ' · Job interrupted.';
     render();
 });
 socket.on('error', (e) => {
@@ -707,7 +814,6 @@ socket.on('error', (e) => {
         render();
         return;
     }
-    invalidateSetup('Controller error. Home again.');
     let label = 'Controller error';
     if (Number.isInteger(e.lineNumber) && e.origin === file?.name) {
         // Sender indexes nonempty lines. Display the operator's source line.
@@ -738,7 +844,11 @@ socket.on('serialport:write', (line) => log('> ' + line.trim()));
 $('connect').onclick = () => {
     if (connected) {
         sessionStorage.removeItem('astricut.paired');
-        socket.emit('close', host, () => interrupt('Disconnected'));
+        const close = () => socket.emit('close', host, () => interrupt('Disconnected'));
+        if (spindleSpeed()) {
+            cmd('gcode', 'M5');
+            setTimeout(close, 300);
+        } else close();
         return;
     }
     fault = notice = '';
@@ -754,7 +864,7 @@ $('connect').onclick = () => {
                 return;
             }
             connected = true;
-            awaitingReset = jobFaulted = false;
+            awaitingReset = lost = false;
             fault = '';
             sessionStorage.removeItem('astricut.active');
             sessionStorage.setItem('astricut.paired', '1');
@@ -809,8 +919,9 @@ socket.on('sender:status', (sender) => {
 });
 $('run').onclick = () => {
     if ($('run').disabled) return;
-    if (workflow === 'running') return cmd('gcode:pause');
+    if (workflow === 'running' || spindleWait) return cmd('gcode:pause');
     if (workflow === 'paused') return cmd('gcode:resume');
+    notice = '';
     sessionStorage.removeItem('astricut.finished');
     showProgress();
     pending = null;
@@ -994,14 +1105,31 @@ function canApply() {
     );
 }
 $('stop').onclick = () => {
-    invalidateSetup('Stopped. Inspect the setup and home again.');
-    fault = 'Stopped · Re-home before continuing.';
+    // The server slows the machine down before it resets the controller, which keeps the position.
+    // Homing has no position to keep.
+    const immediate = homing;
+    if (homing) homed = referenced = false;
+    homing = false;
+    loadingJob = probe = pending = null;
+    clearTimeout(timer);
+    releaseAll();
+    fault = notice = note = '';
     waiting = false;
     sessionStorage.removeItem('astricut.active');
-    awaitingReset = true;
-    cmd('reset');
+    sessionStorage.setItem('astricut.finished', 'Stopped');
+    expectReset();
+    cmd('reset', { immediate });
     render();
 };
+function expectReset() {
+    awaitingReset = true;
+    clearTimeout(resetTimer);
+    // Without an answer, do not keep the controls waiting.
+    resetTimer = setTimeout(() => {
+        awaitingReset = false;
+        render();
+    }, 3000);
+}
 // Confirm has the focus, so Enter accepts. Escape cancels.
 function ask(text) {
     const box = $('ask');
@@ -1031,6 +1159,8 @@ $('home').onclick = async () => {
     notice = '';
     invalidateSetup('Homing…');
     homing = true;
+    homingSince = Date.now();
+    if (spindleSpeed()) cmd('gcode', 'M5');
     cmd('homing');
     render();
     timer = setTimeout(() => $('stop').click(), 90000);
@@ -1101,11 +1231,11 @@ function heldVector() {
 const still = (vector) => !AXES.some((axis) => vector[axis]);
 const position = () => Object.fromEntries(AXES.map((axis) =>
     [axis, jogging?.target?.[axis] ?? Number(status.mpos?.[axis])]));
-// Without a reference only the lower Z limit applies.
-const limited = (axis, sign) => referenced || (axis === 'z' && sign < 0);
+// Without a reference the travel limits are unknown.
+const limited = () => referenced;
 function sendJog(vector, target, line, isHeld) {
     pending = null;
-    notice = '';
+    fault = notice = '';
     jogging = { target: { ...jogging?.target, ...target }, down: vector.z < 0, held: isHeld, sent: Date.now() };
     cmd('gcode', line, isHeld ? { held: true } : {});
     render();
@@ -1314,8 +1444,10 @@ document.querySelectorAll('[data-override]').forEach(
         }),
 );
 socket.on('command:refused', (verb) => {
-    invalidateSetup('Command refused: ' + verb);
-    fault = 'Command refused: ' + verb;
+    if (probe || pending || homing) invalidateSetup('Command refused');
+    notice = 'Command refused: ' + verb;
+    jogging = null;
+    leave();
     render();
 });
 $('clear').onclick = () => {
@@ -1326,12 +1458,25 @@ const typing = (target) =>
 // Opening Settings moves the focus into it. Only the jog mode and speed keys work there.
 const inSettings = (target, action) => target.closest?.('#settings') && !/^jog-(mode|speed)/.test(action);
 window.addEventListener('keydown', (e) => {
-    const action = config.bindings[e.key.length === 1 ? e.key.toLowerCase() : e.key];
-    if (!action || $('ask').open || typing(e.target) || inSettings(e.target, action) || e.ctrlKey || e.altKey || e.metaKey) return;
+    // Shift counts only together with Ctrl or Alt: + is Shift and = on many keyboards.
+    const chord = e.ctrlKey || e.altKey;
+    const key = (e.ctrlKey ? 'Ctrl+' : '') + (chord && e.shiftKey ? 'Shift+' : '') + (e.altKey ? 'Alt+' : '') +
+        (e.key.length === 1 ? e.key.toLowerCase() : e.key);
+    const action = config.bindings[key];
+    if (!action || e.metaKey) return;
+    // Space stops whatever is running, wherever the focus is. Only the MDI field needs its spaces.
+    if (action === 'pause' && (workflow === 'running' || spindleWait || jogging || spindleSpeed()) && e.target !== $('command')) {
+        e.preventDefault();
+        if (!e.repeat) pause();
+        return;
+    }
+    if ($('ask').open || (typing(e.target) && !chord) || inSettings(e.target, action)) return;
     e.preventDefault();
     if (e.repeat) return;
     const [verb, name, way] = action.split('-');
-    if (verb === 'home') jogDone().then(() => $('home').onclick());
+    if (verb === 'pause') pause();
+    else if (verb === 'spindle') setSpindle(!spindleSpeed());
+    else if (verb === 'home') jogDone().then(() => $('home').onclick());
     else if (verb === 'zero') askZero(name === 'all' ? 'XYZ' : name.toUpperCase());
     else if (name === 'mode') setJogMode(!continuous);
     else if (name === 'speed') {

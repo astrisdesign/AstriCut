@@ -10,7 +10,7 @@ import path from 'path';
 
 const AXES = ['x', 'y', 'z'];
 const ACTIONS = [
-    'home', 'zero-x', 'zero-y', 'zero-z', 'zero-all', 'jog-mode',
+    'home', 'zero-x', 'zero-y', 'zero-z', 'zero-all', 'jog-mode', 'pause', 'spindle',
     ...AXES.flatMap((axis) => [`jog-${axis}-minus`, `jog-${axis}-plus`]),
     ...Array.from({ length: 9 }, (_, i) => `jog-speed-${i + 1}`),
 ];
@@ -61,13 +61,23 @@ export function checkMachine(machine, id) {
     return machine;
 }
 
+// "shift+alt+s" becomes "Shift+Alt+s". Space may be written out.
+function keyName(text) {
+    const [, held, key] = /^((?:(?:ctrl|shift|alt)\+)*)(.+)$/i.exec(text) || [];
+    const has = (name) => new RegExp(`\\b${name}\\+`, 'i').test(held);
+    const names = ['Ctrl', 'Shift', 'Alt'].filter(has);
+    need(names.join() !== 'Shift', `bindings["${text}"]`, 'combined with Ctrl or Alt when it uses Shift');
+    return names.map((name) => name + '+').join('') + (/^space$/i.test(key) ? ' ' : key.length === 1 ? key.toLowerCase() : key);
+}
+
 export function checkBindings(file) {
     need(file?.schema === 1, 'schema', '1');
     need(file.bindings && typeof file.bindings === 'object' && !Array.isArray(file.bindings), 'bindings', 'an object');
     const seen = {};
     for (const [key, action] of Object.entries(file.bindings)) {
         need(ACTIONS.includes(action), `bindings["${key}"]`, `one of ${ACTIONS.join(', ')}`);
-        const normal = key.length === 1 ? key.toLowerCase() : key;
+        need(key, 'bindings', 'named keys');
+        const normal = keyName(key);
         need(!(normal in seen), `bindings["${key}"]`, 'bound once');
         seen[normal] = action;
     }

@@ -393,6 +393,11 @@ class CNCEngine {
 
                 // Remove from socket pool
                 this.sockets.splice(this.sockets.indexOf(socket), 1);
+
+                // A spindle started by hand must not outlive the last window.
+                for (const controller of this.sockets.length ? [] : Object.values(store.get('controllers') || {}))
+                    if (controller?.isOpen() && controller.workflow.isIdle() && controller.runner?.state.status?.spindle > 0)
+                        controller.command('reset');
             });
 
             socket.on('reconnect', (port) => {
@@ -726,13 +731,15 @@ class CNCEngine {
                     !(cmd === 'rapidOverride' ? [25,50,100] : [50,75,100,110]).includes(args[0]));
                 if ((controller.jobFault && cmd !== 'reset') || !permitted.includes(cmd) ||
                     invalidOverride || (cmd === 'homing' && !['Idle','Alarm'].includes(active)) ||
-                    (cmd === 'gcode' && active !== 'Idle' && !(jogLine && active === 'Jog')) ||
+                    (cmd === 'gcode' && !['Idle', 'Run'].includes(active) && !(jogLine && ['Jog', 'Alarm'].includes(active))) ||
                     (!controller.workflow.isIdle() && !duringJob.includes(cmd))) {
                     socket.emit('command:refused', cmd);
                     return;
                 }
                 if (cmd === 'jog:cancel' || cmd === 'reset') this.watchJog(null);
                 if (jogLine && args[1]?.held) this.watchJog(controller);
+                // An alarm locks the controller. A jog unlocks it.
+                if (jogLine && active === 'Alarm') args[0] = ['$X', args[0]];
                 controller.command.apply(controller, [cmd].concat(args));
             });
 

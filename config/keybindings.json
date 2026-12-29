@@ -14,6 +14,8 @@
     "=": "jog-z-plus",
     "PageDown": "jog-z-minus",
     "PageUp": "jog-z-plus",
+    "Space": "pause",
+    "Shift+Alt+S": "spindle",
     "j": "jog-mode",
     "1": "jog-speed-1",
     "2": "jog-speed-2",

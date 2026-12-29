@@ -172,7 +172,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
             .at(-1);
     const offset = () => page.locator('#offset').inputValue();
     const settle = async (test, label) => {
-        for (let i = 0; i < 100 && !test(); i++) await page.waitForTimeout(50);
+        for (let i = 0; i < 100 && !test(); i++) { await page.waitForTimeout(50); await sim.refresh?.(); }
         assert(test(), label);
     };
     const retract = async () => {
@@ -344,6 +344,11 @@ export async function setupCase(page, sim, sensor, machineFile) {
         untouched,
     );
     delete sensor.slowTrip;
+    // Jogging is available at once, although the probe left a line queued.
+    await page.keyboard.press('ArrowLeft');
+    await settle(() => sim.trace.lines.at(-1) !== undefined && sim.trace.lines.filter((line) => line !== '$G').at(-1).startsWith('$J='), 'jog after a failed probe');
+    assert(sim.trace.lines.includes('$X'));
+    await waitText('machine', 'Idle');
     await home();
     await waitText('probe-note', 'Homed');
     // The saved position now misses the physical switch by 3.5 mm.
@@ -361,7 +366,8 @@ export async function setupCase(page, sim, sensor, machineFile) {
     await home();
     await waitText('probe-note', 'Homed');
     await click('#stop');
-    assert(await page.locator('#run').isDisabled());
+    await waitText('job', 'Stopped');
+    await waitText('machine', 'Idle');
     await home();
     await waitText('probe-note', 'Homed');
     await page.locator('#file').setInputFiles({
@@ -414,9 +420,9 @@ export async function setupCase(page, sim, sensor, machineFile) {
         sent,
     );
     assert(sent < 130);
-    assert(await page.locator('#run').isDisabled());
+    assert(await page.locator('#run').isEnabled());
     assert(await page.locator('#error-detail').isHidden());
-    assert.equal(await page.locator('#job').innerText(), 'Stopped · Re-home before continuing.');
+    assert.equal(await page.locator('#job').innerText(), 'Stopped');
     assert.match(await page.locator('#progress').innerText(), /^Line [1-9]\d* of \d+ · /);
     // A finished job that leaves the tool low says both.
     await home();

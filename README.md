@@ -38,12 +38,20 @@ AstriCut connects only to addresses on this computer, and only to those in a mac
 |---|---|
 | Arrow keys | Jog X and Y. Two arrows together jog at 45° |
 | `-` / `+`, or Page Down / Page Up | Jog Z down / up |
+| Space | Pause the job and stop the spindle. With no job running, stop a jog and the spindle |
+| Shift+Alt+`S` | Spindle on / off |
 | `J` | Switch between continuous and step jogging |
 | `1` `2` `3` `4` | Jog speed: Micro, Slow, Normal, Rapid |
 | `X` `Y` `Z` | Zero that axis, after a prompt |
 | Home | Home all axes, after a prompt |
 
 In a prompt, Enter confirms and Escape cancels. In continuous mode the machine moves while a jog key is held. In step mode each press moves one step. The button in the Jog header shows the mode and switches it, and the choice is remembered. The on-screen jog buttons work the same way. On a homed machine a jog ends at the travel limits. **Before homing AstriCut does not know where those limits are, so a held jog can run into the end of the machine.** A held jog also stops if the window loses focus or stops responding, or if AstriCut exits.
+
+Jogging works whenever the controller is connected and no program, homing or probing is moving the machine. No fault, alarm or missing home position blocks it: if the controller is locked after an alarm, the first jog unlocks it.
+
+**Spindle RPM** takes a speed up to the controller's maximum (`$30`), and the button beside it turns the spindle on and off. **On** and **Off** show the speed the controller commands, not a measured speed. A new speed applies at once while the spindle is on. Pausing a job stops the spindle once the motion has stopped. **Resume** starts the spindle, waits 5 seconds, then continues the job. A pause from the pendant does not stop the spindle.
+
+**Stop** brings the machine to a controlled halt, then resets the controller. That stops the spindle and keeps the position, so there is no need to home again. A power cut or an alarm can lose the position; then a job needs homing before it starts.
 
 **Go To** in the Jog panel moves to a typed position in the selected work system, in the display units. A blank axis stays where it is. It needs a homed machine, uses the selected jog speed, and refuses a position outside the travel. Z rises before X and Y move, and lowers after them. While it moves, **Go** becomes **Cancel**. Like a jog, it also stops if the window loses focus.
 
@@ -87,7 +95,7 @@ This build is tested against the simulated Grbl workflow. grblHAL is not support
 
 ## Operator view
 
-The bar under the toolpath holds **Start**/**Pause**, **Stop**, the work system (G54 through G59), **∅ All**, **Home** and the job status, with the X, Y and Z work position below, each with its ∅ (zero) button at the right of the value. The top-bar Units button switches work and machine positions, feed, jog increments, offsets, preview grid and bounds, and open settings between millimetres and inches. The controller label shows its independent G20/G21 mode. MDI and file commands retain their original units. ∅ zeroes that axis at the current position. Zeroing sends an offset write without moving the tool or visiting the BitSetter. Stop/reset interrupts the controller. After a controller or probe alarm, inspect the setup and home again. After a latched streaming fault, disconnect and reconnect before homing.
+The bar under the toolpath holds **Start**/**Pause**, **Stop**, the work system (G54 through G59), **∅ All**, **Home** and the job status, with the X, Y and Z work position below, each with its ∅ (zero) button at the right of the value. The top-bar Units button switches work and machine positions, feed, jog increments, offsets, preview grid and bounds, and open settings between millimetres and inches. The controller label shows its independent G20/G21 mode. MDI and file commands retain their original units. ∅ zeroes that axis at the current position. Zeroing sends an offset write without moving the tool or visiting the BitSetter. Stop halts the machine, then resets the controller. After an error in a job AstriCut stops the machine and clears the moves left in the controller. After an alarm, inspect the setup and home before starting a job.
 
 **Tool offset** is the active work Z zero minus the machine Z where the BitSetter trips. The machine profile holds the setter's position. To change it, home, open Tool offset settings, and record the position above the setter or type it. The cycle retracts to machine Z −5 mm or keeps its current height when already above clearance. It then traverses to the saved XY and approaches Z −15 mm. A shallower saved Z raises the approach and, when needed, the clearance. The controller must report Idle at the expected coordinates before each descent. The fast probe seeks at 800 mm/min to a limit of machine Z −155 mm. Once contact is confirmed it backs off 6 mm, verifies release, and probes again at 200 mm/min. The slow pass travels up to 7.3 mm and uses the same machine Z limit. Only its confirmed trip sets the measured offset. Probing temporarily selects G21 and restores G20 after measurement or after writing the updated work zero when the preceding job used inches. For a tool change, switch off the physical VFD and verify the probe circuit. Use **Update Tool** after the change: it probes the new tool and sets work Z zero to the new trip plus the stored offset, so the new tip reaches the same plane at Z 0. The offset is then recomputed against the corrected zero, so successive changes keep the plane. The field takes a typed offset. A solid green border means measured after the most recent Z zero; a dashed orange border means it was typed, or Z was zeroed or changed since, and **Update Tool** asks before using it. A probe failure, reset or disconnect writes no work Z. Use separate single-tool files. Embedded M6 jobs require splitting before Start.
 

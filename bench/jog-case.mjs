@@ -331,10 +331,20 @@ export async function keyCase(page, sim) {
 }
 
 export async function lockCase(page, sim) {
-    const { until, machine, home, tap } = tools(page, sim);
-    assert.match(await page.locator('#job').innerText(), /Home the machine to begin/);
-    assert(await page.locator('[data-jog="X−"]').isDisabled());
+    const { until, machine, home, tap, jogs } = tools(page, sim);
+    assert.match(await page.locator('#job').innerText(), /Not homed\. Jogging works/);
     assert(await page.locator('#run').isDisabled());
+    // A jog unlocks the controller, held or stepped, by key or button.
+    await page.keyboard.down('ArrowLeft');
+    await until(() => jogs().length === 1, 'jog while locked');
+    assert.equal(sim.trace.lines.filter((line) => line !== '$G').at(-2), '$X');
+    await until(async () => (await machine()) === 'Jog', 'moving after unlock');
+    await page.keyboard.up('ArrowLeft');
+    await until(async () => (await machine()) === 'Idle', 'stopped after unlock');
+    assert(await page.locator('[data-jog="X−"]').isEnabled());
+    // The position is unknown, so a job still needs homing.
+    assert(await page.locator('#run').isDisabled());
+    assert.match(await page.locator('#job').innerText(), /Position lost: home before starting a job/);
     // Grbl is silent for the whole homing cycle.
     const [shown, done] = await Promise.allSettled([
         until(async () => (await machine()) === 'Homing', 'homing shown'), home(),
@@ -343,4 +353,134 @@ export async function lockCase(page, sim) {
     assert.equal(await machine(), 'Idle');
     await page.keyboard.press('j');
     assert.equal(await tap('ArrowLeft'), '$J=G91 G21 X-0.254 F1016');
+}
+
+export async function spindleCase(page, sim) {
+    const { wait, until, machine, home, jogs, settled } = tools(page, sim);
+    const wrote = (line) => sim.trace.lines.filter((l) => l === line).length;
+    const bytes = (code) => sim.trace.realtime.filter((b) => b === code).length;
+    const moves = () => sim.trace.lines.filter((l) => l.startsWith('G1 X')).length;
+    const job = () => page.locator('#job').innerText();
+    const rpm = page.locator('#spindle-rpm'), toggle = page.locator('#spindle-toggle'), run = page.locator('#run');
+    const spindle = (state) => until(async () => (await toggle.innerText()) === state, 'spindle ' + state);
+    const mdi = async (line) => {
+        await page.locator('#command').fill(line);
+        await page.locator('#send').click();
+        await until(() => wrote(line) > 0, line);
+        await settled();
+    };
+    // No speed, a bad speed, or one above $30 starts nothing.
+    for (const text of ['', '12k', '99999']) {
+        await rpm.fill(text);
+        await toggle.click();
+        assert.match(await job(), /Spindle RPM must be a whole number from 1 to/);
+        await rpm.blur();
+    }
+    assert(!sim.trace.lines.some((l) => /M3/.test(l)));
+    // The hotkey works straight from the field. A new speed applies at once.
+    await rpm.fill('12000');
+    await page.keyboard.press('Shift+Alt+KeyS');
+    await until(() => wrote('S12000 M3') === 1, 'hotkey starts the spindle');
+    await spindle('On');
+    // Straight to a cut by hand: the arrow keys work without leaving the field first,
+    // and letting go stops the motion but not the spindle.
+    await page.keyboard.down('ArrowLeft');
+    await until(() => jogs().length === 1, 'cut right after the hotkey');
+    await page.keyboard.up('ArrowLeft');
+    await settled();
+    await spindle('On');
+    assert.equal(wrote('M5'), 0);
+    await rpm.fill('15000');
+    await page.keyboard.press('Enter');
+    await until(() => wrote('S15000 M3') === 1, 'speed change');
+    // Space stops the motion and the spindle, even from the RPM field.
+    await page.keyboard.down('ArrowLeft');
+    await until(() => jogs().length === 2, 'jog with the spindle on');
+    await rpm.focus();
+    await page.keyboard.press('Space');
+    await until(() => wrote('M5') === 1, 'Space stops the spindle');
+    await page.keyboard.up('ArrowLeft');
+    await spindle('Off');
+    await settled();
+    await toggle.click();
+    await spindle('On');
+    await toggle.click();
+    await spindle('Off');
+    // A job in G55, to see that Stop returns there.
+    await page.locator('#wcs').selectOption('G55');
+    await settled();
+    await home();
+    await mdi('G10 L20 P0 Z50');
+    await home();
+    await page.locator('#file').setInputFiles({ name: 'cut.nc', mimeType: 'text/plain', buffer: Buffer.from(
+        'G21 G90 G55\nS10000 M3\nG4 P5\n' + Array.from({ length: 400 }, (_, i) => 'G1 X-' + (i + 2) + ' F900').join('\n')) });
+    await until(async () => (await page.locator('#name').innerText()).includes('cut.nc') && await run.isEnabled(), 'ready to start');
+    await run.click();
+    await until(() => moves() > 3, 'cutting');
+    await spindle('On');
+    assert.equal(await rpm.inputValue(), '10000');
+    assert(await toggle.isDisabled());
+    // Pause by Space, even from a menu. The spindle stops after the motion.
+    await page.locator('summary', { hasText: 'Job overrides' }).click();
+    await page.locator('[data-override="feedOverride"]').focus();
+    await page.keyboard.press('Space');
+    await until(() => bytes(158) === 1, 'pause stops the spindle');
+    assert(sim.trace.realtime.indexOf(158) > sim.trace.realtime.indexOf(33));
+    await spindle('Off');
+    await until(async () => (await run.innerText()) === 'Resume' && await run.isEnabled(), 'resume offered');
+    const paused = moves();
+    // Space does not resume. Resume starts the spindle, and can be paused again.
+    await page.keyboard.press('Space');
+    await wait(400);
+    await sim.refresh?.();
+    assert.equal(bytes(158), 1);
+    await run.click();
+    await until(() => bytes(158) === 2, 'spindle restarts');
+    await until(async () => /Spindle starting/.test(await job()), 'spindle starting shown');
+    await spindle('On');
+    await page.keyboard.press('Space');
+    await until(() => bytes(158) === 3, 'paused while the spindle starts');
+    await spindle('Off');
+    await until(async () => (await run.innerText()) === 'Resume' && await run.isEnabled(), 'resume offered again');
+    await run.click();
+    await until(() => bytes(158) === 4, 'spindle restarts again');
+    await wait(4000);
+    await sim.refresh?.();
+    assert.equal(bytes(126), 0, 'no motion before the spindle is up to speed');
+    assert.equal(moves(), paused);
+    await until(() => bytes(126) === 1 && moves() > paused, 'job continues');
+    // Stop holds first, so the position survives and nothing is locked.
+    const holds = bytes(33);
+    await page.locator('#stop').click();
+    await until(() => bytes(24) === 1, 'reset');
+    assert.equal(bytes(33), holds + 1);
+    await until(async () => (await machine()) === 'Idle', 'idle after Stop');
+    await spindle('Off');
+    await until(async () => /^Stopped/.test(await job()), 'stopped shown');
+    assert(!/home/i.test(await job()));
+    await until(async () => (await page.locator('#wcs').inputValue()) === 'G55', 'work system kept');
+    const count = jogs().length;
+    await page.keyboard.down('ArrowRight');
+    await until(() => jogs().length === count + 1, 'jog after Stop');
+    assert.match(jogs().at(-1), /X-1\.500 /, 'travel limits still known');
+    await page.keyboard.up('ArrowRight');
+    await settled();
+    // The job can start again without homing.
+    assert(await run.isEnabled());
+    // Stop during a jog, then jog again.
+    await page.keyboard.down('ArrowLeft');
+    await until(async () => (await machine()) === 'Jog', 'jogging');
+    await page.locator('#stop').evaluate((button) => button.click());
+    await page.keyboard.up('ArrowLeft');
+    await until(() => bytes(24) === 2, 'reset from a jog');
+    await settled();
+    assert(!sim.trace.lines.includes('$X'));
+    // An alarm locks the controller. A jog unlocks it.
+    await page.locator('#command').fill('G91 G38.2 Z-1 F100');
+    await page.locator('#send').click();
+    await until(async () => /ALARM|Probe/.test(await job()), 'alarm');
+    await until(async () => page.locator('[data-jog="X−"]').isEnabled(), 'jog buttons after an alarm');
+    await page.keyboard.press('ArrowLeft', { delay: 200 });
+    await until(() => wrote('$X') === 1, 'unlock');
+    await settled();
 }

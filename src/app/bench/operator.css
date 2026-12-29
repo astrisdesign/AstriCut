@@ -609,7 +609,7 @@ header.settings-host,
     width: 100%;
 }
 
-/* Jog Speed | name, beside Home. */
+/* Jog Speed | name, and Spindle RPM | speed | Off. */
 .jog-speed {
     display: flex;
     align-items: stretch;
@@ -618,7 +618,7 @@ header.settings-host,
     background: #2a3033;
     overflow: hidden;
 }
-.jog-speed span {
+.jog-speed :is(span, label) {
     padding: 0.35rem 0.55rem;
     border-right: 1px solid #535d60;
 }
@@ -628,6 +628,27 @@ header.settings-host,
     font-weight: 600;
     color: #ffc49a;
     cursor: pointer;
+}
+#spindle input {
+    width: 4.2rem;
+    border: 0;
+    border-radius: 0;
+    font-weight: 600;
+    text-align: right;
+    color: #ffc49a;
+}
+#spindle button {
+    /* Same width On and Off. */
+    min-width: 3rem;
+    border: 0;
+    border-left: 1px solid #535d60;
+    border-radius: 0;
+    font-weight: 600;
+}
+#spindle [aria-pressed='true'] {
+    background: #a8501f;
+    color: white;
+    opacity: 1;
 }
 .jog-speed:focus-within {
     outline: 2px solid white;

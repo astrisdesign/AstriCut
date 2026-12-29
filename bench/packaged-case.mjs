@@ -17,7 +17,10 @@ export async function packagedCase(executablePath, options, port, simPort) {
     const values = { ...options.sensor };
     function save() {
         writeFileSync(sensorPath + '.new', JSON.stringify(values));
-        renameSync(sensorPath + '.new', sensorPath);
+        // Windows refuses the rename while the app is reading the file.
+        for (let tries = 0; ; tries++) {
+            try { renameSync(sensorPath + '.new', sensorPath); break; } catch (error) { if (tries > 1000) throw error; }
+        }
         return true;
     }
     save();

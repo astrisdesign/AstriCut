@@ -48,6 +48,9 @@ test('refuses addresses off this computer, mismatched ids and unknown actions', 
     expect(() => checkMachine(machine, 'other')).toThrow('id must be');
     expect(() => checkBindings({ schema: 1, bindings: { q: 'jump' } })).toThrow('bindings["q"]');
     expect(() => checkBindings({ schema: 1, bindings: { x: 'zero-x', X: 'home' } })).toThrow('bound once');
+    expect(checkBindings({ schema: 1, bindings: { 'alt+shift+s': 'spindle', Space: 'pause', '+': 'home' } }))
+        .toEqual({ 'Shift+Alt+s': 'spindle', ' ': 'pause', '+': 'home' });
+    expect(() => checkBindings({ schema: 1, bindings: { 'Shift+S': 'spindle' } })).toThrow('Ctrl or Alt');
 });
 
 test('saves setter coordinates to the user file only when they are valid', () => {
