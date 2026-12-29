@@ -178,7 +178,6 @@ output {
 }
 pre {
     height: 7rem;
-    max-height: 24vh;
     flex: 1 0 7rem;
     overflow: auto;
     white-space: pre-wrap;
@@ -732,3 +731,38 @@ header.settings-host,
     outline: 2px solid white;
     background: #3a594d;
 }
+
+#traffic { position: relative; container-type: inline-size; }
+#traffic details[open] .controller-label { position: absolute; opacity: 0; pointer-events: none; }
+.program-tabs {
+    position: absolute;
+    top: 0;
+    left: 1.9rem;
+    display: flex;
+}
+#traffic:has(details:not([open])) .program-tabs,
+#traffic:has(#program-tab[aria-selected=true]) details[open] #clear { display: none; }
+.program-tabs button {
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    padding: .45rem .45rem .3rem;
+}
+.program-tabs button[aria-selected=true] {
+    border-bottom-color: #f0aa77;
+    color: #ffcca5;
+    font-weight: 600;
+}
+@container (max-width: 335px) {
+    .traffic-prefix { display: none; }
+    #traffic-tab { text-transform: capitalize; }
+    #clear { padding-inline: .2rem; font-size: .85rem; }
+    .program-tabs { left: 1.55rem; }
+    .program-tabs button { font-size: .85rem; padding-inline: .2rem; }
+}
+.program-actions { display:flex; align-items:center; gap:.45rem; padding:.35rem .5rem; }
+#traffic-body, #program-body { display:flex; flex-direction:column; flex:1; min-width:0; }
+#program-lines { flex:1; width:100%; min-height:7rem; overflow:auto; font: 13px/1.5 monospace; white-space:pre; }
+#program-lines option { padding:.15rem .4rem; }
+#program-lines option.live { color:#ffbf91; font-weight:bold; }

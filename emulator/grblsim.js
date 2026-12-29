@@ -141,6 +141,7 @@ function createSim(options = {}) {
     if (S(10) & 1) s += `|MPos:${r3(p.x)},${r3(p.y)},${r3(p.z)}`;
     else s += `|WPos:${r3(p.x - w.x)},${r3(p.y - w.y)},${r3(p.z - w.z)}`;
     if (S(10) & 2) s += `|Bf:${Math.max(0, PLANNER - m.queue.length - (m.cur ? 1 : 0))},${Math.max(0, RX_BUF - pendingBytes())}`;
+    if (m.cur?.number) s += '|Ln:' + m.cur.number;
     const rate = m.brake ? Math.round(m.cur.rate * (1 - m.brake.t / m.brake.dur))
       : m.cur && m.cur.kind !== 'dwell' && m.state !== 'Hold' ? Math.round(m.cur.rate) : 0;
     const rpm = m.modal.spindle === 'M5' || m.spStop ? 0 : Math.min(S(30), Math.round(m.sp * m.ov.spindle / 100));
@@ -412,7 +413,7 @@ function createSim(options = {}) {
     if (mo === 'G80') return 'error:20';
     if (!softLimitOk(target)) { alarm(2, 'soft limit'); return 'ok'; }
     if (m.check) return 'ok';
-    if (mo === 'G0') { enqueue({ kind: 'rapid', to: target }); return 'ok'; }
+    if (mo === 'G0') { enqueue({ kind: 'rapid', to: target, number: v.N }); return 'ok'; }
     const feed = v.F !== undefined ? v.F * uf : m.feed;
     if (!feed) return 'error:22';
     if (mo === 'G2' || mo === 'G3') note(`arc ${line} moves straight to its endpoint (arcs not interpolated)`);
@@ -428,7 +429,7 @@ function createSim(options = {}) {
       enqueue({ kind: 'feed', to: target, feed, probe: mo });
       return null;
     }
-    enqueue({ kind: 'feed', to: target, feed });
+    enqueue({ kind: 'feed', to: target, feed, number: v.N });
     return 'ok';
   }
   function softLimitOk(t) {

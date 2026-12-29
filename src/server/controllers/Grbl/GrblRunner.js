@@ -142,6 +142,7 @@ class GrblRunner extends events.EventEmitter {
 
             // Delete the raw key
             delete nextState.status.raw;
+            if (payload.ln == null) delete nextState.status.ln;
 
             if (!_.isEqual(this.state.status, nextState.status)) {
                 this.state = nextState; // enforce change

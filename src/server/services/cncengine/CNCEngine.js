@@ -729,6 +729,15 @@ class CNCEngine {
                 const active = controller.state?.status?.activeState;
                 const invalidOverride = overrides.includes(cmd) && (!Array.isArray(controller.state.status.ov) ||
                     !(cmd === 'rapidOverride' ? [25,50,100] : [50,75,100,110]).includes(args[0]));
+                if (cmd === 'gcode:start' && args[0]?.resumeId) {
+                    // The load and start are separate calls. Another client can change the job between them.
+                    if (controller.sender.state.context?.resumeId !== args[0].resumeId ||
+                        active !== 'Idle' || controller.feeder.size() || controller.feeder.state.outstanding > 0) {
+                        socket.emit('command:refused', cmd, 'Resume refused: the loaded program or controller queue changed');
+                        return;
+                    }
+                    args.shift();
+                }
                 if ((controller.jobFault && cmd !== 'reset') || !permitted.includes(cmd) ||
                     invalidOverride || (cmd === 'homing' && !['Idle','Alarm'].includes(active)) ||
                     (cmd === 'gcode' && !['Idle', 'Run'].includes(active) && !(jogLine && ['Jog', 'Alarm'].includes(active))) ||

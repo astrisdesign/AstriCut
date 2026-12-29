@@ -1,3 +1,4 @@
+import { lineResumeCase } from './line-resume-case.mjs';
 import { io } from 'socket.io-client';
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
@@ -58,6 +59,8 @@ const workers = exe ? Number(process.env.WORKERS || 4) : 1;
 let browser;
 // The longest cases come first, so the workers finish together.
 const cases = [
+    'line resume',
+    'line resume abort',
     'jogging',
     'spindle and stop',
     'shapeoko setup',
@@ -183,7 +186,9 @@ try {
                 );
                 // Start must work as soon as it is offered.
                 if (name !== 'clean') await delay(700);
-                if (name === 'display units') {
+                if (name.startsWith('line resume')) {
+                    await lineResumeCase(page, sim, name.endsWith('abort'));
+                } else if (name === 'display units') {
                     await displayUnitsCase(page, sim, machineFile);
                 } else if (name === 'shapeoko setup') {
                     await setupCase(page, sim, sensor, machineFile);
