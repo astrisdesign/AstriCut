@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "shapeoko-5-pro",
+  "name": "Shapeoko 5 Pro",
+  "simulated": false,
+  "connection": {
+    "host": "127.0.0.1",
+    "port": 23,
+    "hint": "Start the USB relay (start-grbltap.cmd), then connect again."
+  },
+  "travel": {
+    "x": [-1237, -1.5],
+    "y": [-1237, -1.5],
+    "z": [-155, -1.5]
+  },
+  "home": { "x": -1.5, "y": -1.5, "z": -1.5 },
+  "jogSpeeds": [
+    { "name": "Micro", "stepInches": 0.001, "inchesPerMinute": 2 },
+    { "name": "Slow", "stepInches": 0.005, "inchesPerMinute": 10 },
+    { "name": "Normal", "stepInches": 0.01, "inchesPerMinute": 40 },
+    { "name": "Rapid", "stepInches": 0.1, "inchesPerMinute": "max" }
+  ],
+  "defaultJogSpeed": "Normal",
+  "bitSetter": {
+    "x": -3.5,
+    "y": -1222,
+    "approachZ": -15,
+    "clearanceZ": -5,
+    "lowestZ": -155,
+    "seekFeed": 800,
+    "probeFeed": 200,
+    "backoff": 6,
+    "probeTravel": 7.3
+  },
+  "controllerSettings": {
+    "$13": 0,
+    "$22": 1,
+    "$23": 0,
+    "$27": 1.5,
+    "$100": 80,
+    "$101": 80,
+    "$102": 160,
+    "$110": 5000,
+    "$111": 5000,
+    "$112": 3000,
+    "$130": 1250,
+    "$131": 1250,
+    "$132": 155
+  }
+}

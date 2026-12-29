@@ -3,7 +3,10 @@ const { once } = require('node:events');
 const path = require('node:path');
 
 app.setName('AstriCut');
+const port = Number(process.env.ASTRICUT_PORT) || 5176;
+const url = 'http://127.0.0.1:' + port;
 app.setPath('userData', process.env.ASTRICUT_TEST_PROFILE || path.join(app.getPath('appData'), app.isPackaged ? 'AstriCut Desktop' : 'AstriCut'));
+process.env.ASTRICUT_CONFIG_DIR ||= path.join(app.getPath('userData'), 'config');
 if (!app.requestSingleInstanceLock()) {
     console.log('AstriCut instance already owns this profile.');
     app.quit();
@@ -25,11 +28,11 @@ if (!app.requestSingleInstanceLock()) {
                     get: (_, key) => JSON.parse(require('node:fs').readFileSync(sensorFile, 'utf8'))[key],
                 });
             }
-            const sim = simulator({ ...options, port: 9236, record: !!test });
+            const sim = simulator({ ...options, record: !!test });
             await once(sim.server, 'listening');
             const start = require('./server-cli.js');
             const startApi = () => start({
-                host: '127.0.0.1', port: 5176, backlog: 511, mount: [],
+                host: '127.0.0.1', port, backlog: 511, mount: [],
                 config: path.join(app.getPath('userData'), 'controller.json'),
             });
             let api = await startApi();
@@ -54,11 +57,11 @@ if (!app.requestSingleInstanceLock()) {
             },
         });
         win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-        win.webContents.on('will-navigate', (event, url) => {
-            if (new URL(url).origin !== 'http://127.0.0.1:5176')
+        win.webContents.on('will-navigate', (event, target) => {
+            if (new URL(target).origin !== url)
                 event.preventDefault();
         });
-        await win.loadURL('http://127.0.0.1:5176');
+        await win.loadURL(url);
         console.log(
             'AstriCut window loaded. Profile:',
             app.getPath('userData'),
@@ -69,5 +72,6 @@ if (!app.requestSingleInstanceLock()) {
             require('electron').dialog.showErrorBox('AstriCut startup failed', error.message);
         app.exit(1);
     });
-    app.on('window-all-closed', () => app.quit());
+    // The server gets time to stop a spindle that is still on.
+    app.on('window-all-closed', () => setTimeout(() => app.quit(), 600));
 }

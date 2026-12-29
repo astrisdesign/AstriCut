@@ -1,16 +1,24 @@
 import net from 'node:net';
-import { pathToFileURL } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const profile = [ './config/machines/simulator.json', '../config/machines/simulator.json' ]
+    .map((name) => fileURLToPath(new URL(name, import.meta.url)))
+    .flatMap((file) => { try { return [JSON.parse(readFileSync(file, 'utf8'))]; } catch { return []; } })[0];
+const settings = { $10: 255, $30: 24000, $31: 0, ...profile.controllerSettings };
 
 // Each connection has its own receive queue. Motion completes after its ack.
 export function simulator({
-    port = 9236,
+    port = Number(process.env.ASTRICUT_SIM_PORT) || 9236,
     delay = 12,
     motion = 120,
     split = false,
     fault = '',
     at = 3,
     record = true,
-    sensor = { trip: -103.5 },
+    homing = 120,
+    locked = false,
+    sensor = { trip: -103.5, x: profile.bitSetter.x, y: profile.bitSetter.y },
 } = {}) {
     const trace = {
         bytes: [],
@@ -29,8 +37,15 @@ export function simulator({
             pending = [],
             count = 0,
             bytes = 0,
-            mode = 'Idle',
+            mode = locked ? 'Alarm' : 'Idle',
             finish = 0;
+        // Jogs take their real duration and can be cancelled part way.
+        let jogs = [],
+            slowing = 0,
+            homingQuery = false,
+            spindle = 0,
+            rpm = 0,
+            spindleHeld = false;
         const position = { X: 0, Y: 0, Z: 0 };
         const offsets = Array.from({ length: 6 }, () => ({ X: 0, Y: 0, Z: 0 }));
         trace.offsets = offsets;
@@ -56,9 +71,20 @@ export function simulator({
             });
         };
         const banner = () => reply("Grbl 1.1h ['$' for help]");
+        const moveJogs = () => {
+            const now = Date.now();
+            while (jogs.length && jogs[0].end <= now) Object.assign(position, jogs.shift().to);
+            if (jogs.length) {
+                const { from, to, start, end } = jogs[0];
+                const part = Math.max(0, (now - start) / (end - start));
+                for (const axis of ['X', 'Y', 'Z']) position[axis] = from[axis] + (to[axis] - from[axis]) * part;
+            } else if (mode === 'Jog' && now >= slowing) mode = 'Idle';
+            if (position.Z > sensor.trip) pin = false;
+        };
         const status = () => {
+            if (mode === 'Jog') moveJogs();
             if (
-                ['Home', 'Run'].includes(mode) &&
+                mode === 'Run' &&
                 !pending.length &&
                 Date.now() >= finish
             ) {
@@ -75,7 +101,7 @@ export function simulator({
                     mode +
                     '|MPos:' +
                     xyz +
-                    '|FS:0,0|WCO:' +
+                    '|FS:0,' + (spindleHeld ? 0 : spindle) + '|WCO:' +
                     Object.values(offsets[workspace]).join(',') +
                     '|Ov:' +
                     overrides.join(',') +
@@ -84,8 +110,17 @@ export function simulator({
             );
         };
         banner();
+        if (locked) reply("[MSG:'$H'|'$X' to unlock]");
         const timer = setInterval(() => {
-            if (!powered || mode.startsWith('Hold') || !pending.length) return;
+            if (mode === 'Home' && Date.now() >= finish) {
+                // Grbl acknowledges homing, then answers a waiting status query.
+                mode = 'Idle';
+                Object.assign(position, target);
+                reply('ok');
+                if (homingQuery) status();
+                homingQuery = false;
+            }
+            if (!powered || mode === 'Home' || mode.startsWith('Hold') || !pending.length) return;
             const cmd = pending.shift();
             bytes -= cmd.length + 1;
             if (/\bG20\b/i.test(cmd)) units = 25.4;
@@ -99,8 +134,40 @@ export function simulator({
                 pin = false;
                 homed = true;
                 mode = 'Home';
-                finish = Date.now() + motion;
-                status();
+                finish = Date.now() + homing;
+                if (record) {
+                    trace.states.push(mode);
+                    trace.acked.push(cmd);
+                }
+                return;
+            }
+            if (cmd === '$X' && mode === 'Alarm') mode = 'Idle';
+            if (mode === 'Alarm' && (!cmd.startsWith('$') || cmd.startsWith('$J'))) return reply('error:9');
+            if (/\bS\d/.test(cmd)) rpm = Number(/\bS(\d+)/.exec(cmd)[1]);
+            if (/\bM3\b/.test(cmd)) spindle = rpm;
+            if (/\bM5\b/.test(cmd)) spindle = 0;
+            if (/^\$J=/.test(cmd)) {
+                if (!['Idle', 'Jog'].includes(mode)) return reply('error:8');
+                count++;
+                moveJogs();
+                const from = jogs.length ? { ...jogs.at(-1).to } : { ...position };
+                const to = { ...from };
+                const inch = /G20/.test(cmd) ? 25.4 : 1;
+                for (const [, axis, value] of cmd.matchAll(/([XYZ])([-+]?[\d.]+)/g))
+                    to[axis] = Number(value) * inch + (/G91/.test(cmd) ? from[axis] : /G53/.test(cmd) ? 0 : offsets[workspace][axis]);
+                const delta = ['X', 'Y', 'Z'].map((axis) => Math.abs(to[axis] - from[axis]));
+                const distance = Math.hypot(...delta);
+                let feed = Number(/F([\d.]+)/.exec(cmd)?.[1]) * inch;
+                if (!feed) return reply('error:22');
+                delta.forEach((d, i) => { if (d) feed = Math.min(feed, (settings['$11' + i] * distance) / d); });
+                // A jog that arrives while another is being cancelled is flushed with it.
+                if (Date.now() < slowing) return reply('ok');
+                const start = Math.max(Date.now(), jogs.at(-1)?.end || 0);
+                if (distance) jogs.push({ from, to, start, end: start + (distance / feed) * 60000, feed });
+                target = { ...to };
+                if (jogs.length) mode = 'Jog';
+                if (record) trace.acked.push(cmd);
+                return reply('ok');
             }
             if (/^G10 L20 P0 /.test(cmd)) {
                 for (const [, axis, value] of cmd.matchAll(
@@ -139,7 +206,7 @@ export function simulator({
                 );
                 status();
             }
-            if (/^(?:G53 )?G0?1?\s+[XYZ]|^\$J=/i.test(cmd)) {
+            if (/^(?:G53 )?G0?1?\s+[XYZ]/i.test(cmd)) {
                 count++;
                 if (count === at && fault) {
                     if (fault === 'drop') return socket.destroy();
@@ -171,9 +238,9 @@ export function simulator({
                     .toUpperCase()
                     .matchAll(/([XYZ])([-+]?[\d.]+)/g)) {
                     target[axis] =
-                        (relative || cmd.startsWith('$J') ? target[axis] : 0) +
-                        Number(value) * (cmd.startsWith('$J') ? 1 : units) +
-                        (relative || cmd.startsWith('$J')
+                        (relative ? target[axis] : 0) +
+                        Number(value) * units +
+                        (relative
                             ? 0
                             : cmd.startsWith('G53 ') ? 0 : offsets[workspace][axis]);
                 }
@@ -194,12 +261,10 @@ export function simulator({
                         (units === 1 ? 'G21' : 'G20') +
                         ' ' +
                         (relative ? 'G91' : 'G90') +
-                        ' G94 M5 M9 T0 F0 S0]',
+                        ' G94 ' + (spindle ? 'M3' : 'M5') + ' M9 T0 F0 S' + rpm + ']',
                 );
             if (cmd === '$$') {
-                reply('$10=1');
-                reply('$13=0');
-                reply('$22=1');
+                for (const [name, value] of Object.entries(settings)) reply(name + '=' + value);
             }
             if (record) trace.acked.push(cmd);
             reply('ok');
@@ -210,7 +275,10 @@ export function simulator({
             for (const b of chunk) {
                 if ([63, 33, 126, 24, 133].includes(b) || b >= 128) {
                     if (record) trace.realtime.push(b);
-                    if (b === 63) status();
+                    if (b === 63) {
+                        if (mode === 'Home') homingQuery = true;
+                        else status();
+                    }
                     const realtime = {
                         144: [0, 100],
                         145: [0, 10],
@@ -233,29 +301,44 @@ export function simulator({
                         status();
                     }
                     if (b === 33) {
-                        mode = 'Hold:0';
+                        if (mode === 'Jog') {
+                            moveJogs();
+                            jogs = [];
+                            target = { ...position };
+                        } else if (['Idle', 'Run'].includes(mode)) mode = 'Hold:0';
                         status();
                     }
-                    if (b === 126) {
+                    // Stops the spindle in a hold, and starts it again.
+                    if (b === 158 && mode === 'Hold:0' && spindle) spindleHeld = !spindleHeld;
+                    if (b === 126 && mode === 'Hold:0') {
+                        spindleHeld = false;
                         mode = pending.length ? 'Run' : 'Idle';
                         status();
                     }
                     if (b === 133) {
-                        pending = pending.filter((queued) => {
-                            if (!queued.startsWith('$J=')) return true;
-                            bytes -= queued.length + 1;
-                            reply('ok');
-                            return false;
-                        });
-                        target = { ...position };
-                        mode = 'Idle';
-                        status();
+                        // Like Grbl: ignored unless a jog is moving, even with one in the
+                        // receive buffer. The jog then slows down at $120-$122.
+                        if (mode === 'Jog') moveJogs();
+                        if (mode === 'Jog' && jogs.length) {
+                            slowing = Date.now() + (jogs[0].feed / 60 / 500) * 1000;
+                            jogs = [];
+                            target = { ...position };
+                        }
                     }
                     if (b === 24) {
+                        // Only a reset at rest keeps the position.
+                        const moving = ['Home', 'Run', 'Jog'].includes(mode);
+                        if (mode === 'Home') reply('ALARM:6');
+                        else if (moving) reply('ALARM:3');
+                        if (mode === 'Jog') moveJogs();
                         pending = [];
+                        jogs = [];
+                        homingQuery = false;
                         bytes = 0;
-                        mode = 'Idle';
-                        homed = false;
+                        if (moving) homed = false;
+                        mode = moving || mode === 'Alarm' ? 'Alarm' : 'Idle';
+                        spindle = rpm = 0;
+                        spindleHeld = false;
                         relative = false;
                         units = 1;
                         workspace = 0;
@@ -263,6 +346,7 @@ export function simulator({
                         pin = false;
                         target = { ...position };
                         banner();
+                        if (mode === 'Alarm') reply("[MSG:'$H'|'$X' to unlock]");
                     }
                 } else if (b === 10 || b === 13) {
                     if (!line) continue;
@@ -299,6 +383,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         split: process.argv.includes('--split'),
     });
     sim.server.once('listening', () =>
-        console.log('Grbl simulator on 127.0.0.1:9236'),
+        console.log('Grbl simulator on 127.0.0.1:' + sim.server.address().port),
     );
 }

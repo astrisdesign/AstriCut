@@ -104,6 +104,9 @@ const PAUSE_START = "%pause_start";
 const log = logger("controller:Grbl");
 const noop = _.noop;
 
+// Time for the spindle to reach its speed, as programs allow with G4 P5.
+const SPINDLE_START_MS = 5000;
+
 class GrblController {
 	type = GRBL;
 
@@ -164,6 +167,24 @@ class GrblController {
 	toolChangeContext = {};
 
 	queryTimer = null;
+
+	jogTimer = null;
+
+	jogStopping = false;
+
+	// Stop: slowing down before the reset
+	stopTimer = null;
+
+	stopReports = 0;
+
+	stopWcs = "";
+
+	// Pause: the spindle stops with the motion and starts again before it
+	spindleStopDue = false;
+
+	spindleStopped = false;
+
+	spindleTimer = null;
 
 	timePaused = null;
 
@@ -749,6 +770,39 @@ class GrblController {
 				this.requestInit();
 			}
 
+			if (this.stopTimer) {
+				this.stopReports++;
+				// The first report can predate the hold.
+				if (
+					(res.activeState === "Hold" && res.subState === 0) ||
+					(res.activeState === GRBL_ACTIVE_STATE_IDLE && this.stopReports > 1) ||
+					res.activeState === "Alarm"
+				) {
+					this.finishStop();
+				}
+			}
+
+			if (this.spindleStopDue && res.activeState === "Hold" && res.subState === 0) {
+				this.spindleStopDue = false;
+				if (this.workflow.isPaused() && res.spindle > 0) {
+					this.spindleStopped = true;
+					this.write("\x9e");
+				}
+			}
+
+			// Show a new machine state at once. Positions can wait for the timer.
+			// While connecting, wait until the settings are in as well.
+			if (this.jogTimer || (this.settings?.settings && res.activeState !== _.get(this.state, "status.activeState"))) {
+				this.state = this.runner.state;
+				this.emit("controller:state", GRBL, this.state);
+			}
+
+			if (this.jogTimer) {
+				if (res.activeState !== "Jog" && !this.feeder.hasOutstanding()) {
+					this.stopJogPoll();
+				}
+			}
+
 			if (this.homingStarted) {
 				this.homingFlagSet = determineMachineZeroFlagSet(res, this.settings);
 				this.emit("homing:flag", this.homingFlagSet);
@@ -840,6 +894,7 @@ class GrblController {
 
 			// Feeder
 			this.feeder.ack();
+			this.recancelJog();
 			this.feeder.next();
 		});
 
@@ -896,6 +951,7 @@ class GrblController {
 
 			// Feeder
 			this.feeder.ack();
+			this.recancelJog();
 			this.feeder.next();
 		});
 
@@ -947,7 +1003,9 @@ class GrblController {
 				// Grbl v0.9
 				this.emit("serialport:read", res.raw);
 			}
-            this.failActiveJob(res.raw);
+            // Lines queued behind the alarm would wait forever and hold up the next jog.
+            this.feeder.reset();
+            this.failActiveJob(res.raw, true);
 		});
 
 		this.runner.on("startupAlarm", (res) => {
@@ -1021,6 +1079,7 @@ class GrblController {
 
 		this.runner.on("startup", (res) => {
 			this.failActiveJob("Controller reset");
+			this.clearSpindlePause();
 			this.emit("serialport:read", res.raw);
 
 			// The startup message always prints upon startup, after a reset, or at program end.
@@ -1029,6 +1088,13 @@ class GrblController {
 
 			// Set ready flag to true when a startup message has arrived
 			this.ready = true;
+
+			// A reset selects G54. Return to the work system in use before Stop.
+			if (this.stopWcs && this.stopWcs !== "G54" && this.runner.state.status?.activeState !== "Alarm") {
+				this.command("gcode", this.stopWcs);
+			}
+			this.stopWcs = "";
+			this.queryStatusReport?.();
 
 			// Clear sender - for physical buttons
 			//this.sender.unload();
@@ -1055,7 +1121,7 @@ class GrblController {
 			intervalTimer: 200,
 		});
 
-		const queryStatusReport = () => {
+		this.queryStatusReport = () => {
 			// Check the ready flag
 			if (!this.ready) {
 				return;
@@ -1186,7 +1252,7 @@ class GrblController {
 			}
 
 			// ? - Status Report
-			queryStatusReport();
+			this.queryStatusReport();
 
 			// $G - Parser State
 			queryParserState();
@@ -1272,7 +1338,8 @@ class GrblController {
 		// Positions are raw firmware values - convert to mm if firmware is
 		// configured to report in inches ($13=1), to keep macro variables
 		// consistent with mm regardless of firmware reporting units.
-		const { $13 } = this.settings.settings;
+		// The settings read last. this.settings follows only on the next timer tick.
+		const { $13 } = this.runner.settings?.settings ?? {};
 		const isReportingInches = $13 === "1";
 		const toMachineUnits = (val) => {
 			const num = Number(val) || 0;
@@ -1364,7 +1431,45 @@ class GrblController {
 		this.actionTime.senderFinishTime = 0;
 	}
 
+	// The 250 ms query timer is too slow to follow a jog. Poll faster while one
+	// moves, and faster still while it stops, so the next can start at once.
+	pollJog() {
+		clearTimeout(this.jogTimer);
+		this.jogTimer = setTimeout(
+			() => {
+				if (this.isClose()) {
+					this.stopJogPoll();
+					return;
+				}
+				this.queryStatusReport();
+				this.pollJog();
+			},
+			this.jogStopping ? 25 : 100,
+		);
+	}
+
+	stopJogPoll() {
+		clearTimeout(this.jogTimer);
+		this.jogTimer = null;
+		if (this.jogStopping) {
+			this.jogStopping = false;
+			this.emit("jog:stopped");
+		}
+	}
+
+	// Grbl ignores a jog cancel that overtakes its jog in the receive buffer.
+	// Repeat it once that jog is acknowledged, or it would run to its end.
+	recancelJog() {
+		if (this.jogStopping) {
+			this.write("\x85");
+		}
+	}
+
 	destroy() {
+		clearInterval(this.stopTimer);
+		clearTimeout(this.spindleTimer);
+		clearTimeout(this.jogTimer);
+		this.jogTimer = null;
 		if (this.queryTimer) {
 			clearInterval(this.queryTimer);
 			this.queryTimer = null;
@@ -1509,15 +1614,67 @@ class GrblController {
 		this.command("gcode:load", meta, gcode);
 	}
 
-    failActiveJob(reason) {
+    failActiveJob(reason, halted = false) {
         if (this.workflow.isIdle()) return false;
         this.jobFault = reason;
         this.actionTime.senderFinishTime = 0;
         clearTimeout(this.timeout);
         this.emit("job:fault", reason);
         this.workflow.stop();
+        // Clear the moves still buffered in the controller, so it is ready again.
+        if (reason === "Controller reset") this.jobFault = null;
+        else this.stopSafely(halted);
         return true;
     }
+
+	// Grbl keeps its position through a reset only while nothing moves.
+	// Slow down first, then reset.
+	stopSafely(immediate = false) {
+		this.clearSpindlePause();
+		if (this.stopTimer && !immediate) {
+			return;
+		}
+		const active = this.runner.state.status?.activeState;
+		if (immediate || this.homingStarted || ["Alarm", GRBL_ACTIVE_STATE_HOME, "Check", "Sleep"].includes(active)) {
+			this.finishStop();
+			return;
+		}
+		const started = Date.now();
+		this.stopReports = 0;
+		this.write("!");
+		this.stopTimer = setInterval(() => {
+			if (this.isClose()) {
+				clearInterval(this.stopTimer);
+				this.stopTimer = null;
+			} else if (Date.now() - started > 1500) {
+				this.finishStop();
+			} else {
+				this.queryStatusReport();
+			}
+		}, 25);
+	}
+
+	finishStop() {
+		clearInterval(this.stopTimer);
+		this.stopTimer = null;
+		clearTimeout(this.jogTimer);
+		this.jogTimer = null;
+		this.jogStopping = false;
+		this.homingStarted = false;
+		this.jobFault = null;
+		this.stopWcs = _.get(this.runner.state, "parserstate.modal.wcs", "G54");
+		this.write("\x18"); // ^x
+	}
+
+	clearSpindlePause() {
+		clearTimeout(this.spindleTimer);
+		if (this.spindleTimer) {
+			this.emit("spindle:wait", false);
+		}
+		this.spindleTimer = null;
+		this.spindleStopDue = false;
+		this.spindleStopped = false;
+	}
 
 	addConnection(socket) {
 		if (!socket) {
@@ -1867,11 +2024,19 @@ class GrblController {
 				this.command("gcode:pause");
 			},
 			"gcode:pause": async () => {
+				if (this.spindleTimer) {
+					// Paused again before the motion restarted.
+					this.clearSpindlePause();
+					this.spindleStopped = true;
+					this.write("\x9e");
+					return;
+				}
 				if (this.event.hasEnabledEvent(PROGRAM_PAUSE)) {
 					this.workflow.pause();
 					this.event.trigger(PROGRAM_PAUSE);
 				} else {
 					this.workflow.pause();
+					this.spindleStopDue = true;
 					await delay(100);
 					this.write("!");
 				}
@@ -1883,6 +2048,26 @@ class GrblController {
 				this.command("gcode:resume");
 			},
 			"gcode:resume": async () => {
+				if (this.spindleTimer) {
+					return;
+				}
+				this.spindleStopDue = false;
+				if (this.spindleStopped) {
+					// Grbl would start the spindle and the motion together.
+					this.write("\x9e");
+					this.emit("spindle:wait", true);
+					this.spindleTimer = setTimeout(() => {
+						const spinning = this.runner.state.status?.spindle > 0;
+						this.clearSpindlePause();
+						if (spinning) {
+							this.command("gcode:resume");
+						} else {
+							this.spindleStopped = true;
+							this.emit("spindle:wait", "failed");
+						}
+					}, SPINDLE_START_MS);
+					return;
+				}
 				const [ignoreEvents = false] = args;
 				if (!ignoreEvents && this.event.hasEnabledEvent(PROGRAM_RESUME)) {
 					this.feederCB = () => {
@@ -1955,7 +2140,7 @@ class GrblController {
 
 				this.feeder.reset();
 
-				this.write("\x18"); // ^x
+				this.stopSafely(args[0]?.immediate);
 			},
 			"reset:limit": () => {
 				this.workflow.stop();
@@ -2077,6 +2262,10 @@ class GrblController {
 
 				if (!this.feeder.isPending()) {
 					this.feeder.next();
+				}
+				if (data.some((line) => line.startsWith("$J="))) {
+					this.jogStopping = false;
+					this.pollJog();
 				}
 			},
 			"gcode:test": () => {
@@ -2229,7 +2418,13 @@ class GrblController {
 				this.write("\x85");
 			},
 			"jog:cancel": () => {
+				this.jogStopping = true;
+				// Jogs still queued here would otherwise start after the cancel.
+				this.feeder.state.queue = this.feeder.state.queue.filter(
+					({ command }) => !command.startsWith("$J="),
+				);
 				this.write("\x85");
+				this.pollJog();
 			},
 			"macro:run": () => {
 				let [id, context = {}, callback = noop] = args;

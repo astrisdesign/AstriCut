@@ -10,11 +10,11 @@
     <header>
       <img class="brand" src="./bench/astricut.svg" alt="">
       <h1>AstriCut</h1>
-      <button id="display-units" aria-label="Switch display units">mm / in</button><i>1.6.6</i>
+      <button id="display-units" aria-label="Switch display units">mm / in</button><i>1.7.0</i>
     </header>
     <section class="strip">
       <strong id="machine">Disconnected</strong><span id="units">Controller —</span
-      ><span id="feed-rate"></span><span class="sim">SIMULATED</span
+      ><span id="feed-rate"></span><span id="simulated" class="sim" hidden>SIMULATED</span
       ><code id="position" title="Machine position">Machine　X — Y — Z —</code>
     </section>
     <main>
@@ -30,6 +30,7 @@
           ><span id="name">No file loaded</span><span id="progress"></span>
         </div>
         <output id="program-warnings" role="status" hidden></output>
+        <output id="machine-warnings" class="warnings" role="status" hidden></output>
         <div class="camera">
           <strong>Toolpath</strong><button data-view="Iso">Iso</button
           ><button data-view="Top">Top</button
@@ -64,7 +65,9 @@
           ><button id="zero" class="tall" data-zero="XYZ" aria-label="Zero all axes" title="Zero all axes">
             ∅ All</button
           ><button id="home" class="tall" disabled>Home</button
-          ><output id="job">Connect to the simulator to start a job.</output
+          ><label class="jog-speed"><span>Jog Speed</span><select id="jog-speed" title="Jog step and speed"></select></label
+          ><div class="jog-speed" id="spindle"><label for="spindle-rpm">Spindle RPM</label><input id="spindle-rpm" inputmode="numeric" autocomplete="off" placeholder="—"><button id="spindle-toggle" aria-pressed="false" disabled>Off</button></div
+          ><output id="job">Connect to start a job.</output
           ><div class="axes">
             <div class="axis">
               <output id="wx" data-axis="X" aria-label="Work X">—</output
@@ -82,60 +85,53 @@
         </section>
       </article>
       <aside>
-        <section>
-          <nav aria-label="Connection panel">
-            <button id="connection-tab" aria-pressed="true">Connection</button
-            ><button id="keys-tab" aria-pressed="false">Key bindings</button>
-          </nav>
-          <div id="key-help" class="pad" hidden>
-            Hold an arrow key to jog X or Y, or Page Up and Page Down to jog Z. Release the key or leave the window
-            to cancel.
-          </div>
-          <div id="connection-panel" class="pad">
-            <div>Grbl 1.1 · TCP</div>
-            <code>127.0.0.1:9236</code><button id="connect">Connect</button>
-          </div>
-        </section>
-        <section>
+        <section id="jog">
           <h2>
             Jog
-            <label
-              ><select id="step" aria-label="Jog increment">
-                <option value="0.1">0.1</option>
-                <option value="1" selected>1</option>
-                <option value="10">10</option>
-              </select>
-              <span data-unit>mm</span></label
-            >
+            <small id="jog-info"></small>
+            <button id="jog-mode"></button>
           </h2>
           <div class="row">
             <button data-jog="X−">X−</button><button data-jog="X+">X+</button
             ><button data-jog="Y−">Y−</button><button data-jog="Y+">Y+</button
             ><button data-jog="Z−">Z−</button><button data-jog="Z+">Z+</button>
           </div>
+          <form id="goto" autocomplete="off">
+            <small>Go To · <span id="goto-wcs">G54</span> work position (<span data-unit>mm</span>)</small>
+            <input id="goto-x" inputmode="decimal" placeholder="X" aria-label="Go To X"
+            ><input id="goto-y" inputmode="decimal" placeholder="Y" aria-label="Go To Y"
+            ><input id="goto-z" inputmode="decimal" placeholder="Z" aria-label="Go To Z"
+            ><button id="go" disabled>Go</button>
+          </form>
+          <details data-panel="keys">
+            <summary>Key bindings</summary>
+            <div id="key-help" class="pad"></div>
+          </details>
         </section>
         <section id="tool">
-          <h2>Tool offset</h2>
-          <div class="pad">
-            <label class="axis offset" id="offset-field"
-              ><span>Z</span
-              ><input
-                id="offset" title="Offset must be a number within ±300 mm"
-                inputmode="decimal"
-                autocomplete="off"
-                aria-label="Tool offset (mm)"
-                placeholder="—"
-              ></label
-            ><small id="tool-state"></small>
-            <div class="row">
-              <button data-probe="measure">Measure Offset</button
-              ><button data-probe="update">Update Tool</button>
+          <details data-panel="tool" open>
+            <summary>Tool offset</summary>
+            <div class="pad">
+              <label class="axis offset" id="offset-field"
+                ><span>Z</span
+                ><input
+                  id="offset" title="Offset must be a number within ±300 mm"
+                  inputmode="decimal"
+                  autocomplete="off"
+                  aria-label="Tool offset (mm)"
+                  placeholder="—"
+                ></label
+              ><small id="tool-state"></small>
+              <div class="row">
+                <button data-probe="measure">Measure Offset</button
+                ><button data-probe="update">Update Tool</button>
+              </div>
+              <small id="probe-note"></small>
             </div>
-            <small id="probe-note"></small>
-          </div>
+          </details>
         </section>
-        <section>
-          <details>
+        <section id="overrides">
+          <details data-panel="overrides">
             <summary>Job overrides</summary>
             <div class="row">
               <label
@@ -164,19 +160,32 @@
             </div>
           </details>
         </section>
-        <section class="console">
-          <h2>Controller traffic <button id="clear">Clear</button></h2>
-          <button id="error-detail" hidden></button
-          ><code id="source-line" hidden></code>
-          <pre id="log" aria-live="off"></pre>
-          <form id="mdi">
-            <input
-              id="command"
-              aria-label="Manual command"
-              placeholder="MDI command"
-              disabled
-            ><button id="send" disabled>Send</button>
-          </form>
+        <section class="link">
+          <div id="connection">
+            <details data-panel="connection" open>
+              <summary>Connection</summary>
+              <div class="pad">
+                <label>Machine <select id="machine-profile"></select></label>
+                <div>Grbl 1.1 · <code id="endpoint">—</code></div><button id="connect">Connect</button>
+              </div>
+            </details>
+          </div>
+          <div id="traffic">
+            <details data-panel="traffic" open>
+              <summary>Controller traffic <button id="clear">Clear</button></summary>
+              <button id="error-detail" hidden></button
+              ><code id="source-line" hidden></code>
+              <pre id="log" aria-live="off"></pre>
+              <form id="mdi">
+                <input
+                  id="command"
+                  aria-label="Manual command"
+                  placeholder="MDI command"
+                  disabled
+                ><button id="send" disabled>Send</button>
+              </form>
+            </details>
+          </div>
         </section>
       </aside>
     </main>
@@ -194,6 +203,10 @@
         <button id="save-setter">Save coordinates</button>
         <button id="capture">Record machine position</button>
       </section>
+    </dialog>
+    <dialog id="ask">
+      <p id="ask-text"></p>
+      <div class="row"><button id="ask-yes">Confirm</button><button id="ask-no">Cancel</button></div>
     </dialog>
     <script type="module" src="./bench/operator.js"></script>
   </body>

@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "bindings": {
+    "Home": "home",
+    "x": "zero-x",
+    "y": "zero-y",
+    "z": "zero-z",
+    "ArrowLeft": "jog-x-minus",
+    "ArrowRight": "jog-x-plus",
+    "ArrowUp": "jog-y-plus",
+    "ArrowDown": "jog-y-minus",
+    "-": "jog-z-minus",
+    "+": "jog-z-plus",
+    "=": "jog-z-plus",
+    "PageDown": "jog-z-minus",
+    "PageUp": "jog-z-plus",
+    "Space": "pause",
+    "Shift+Alt+S": "spindle",
+    "j": "jog-mode",
+    "1": "jog-speed-1",
+    "2": "jog-speed-2",
+    "3": "jog-speed-3",
+    "4": "jog-speed-4"
+  }
+}

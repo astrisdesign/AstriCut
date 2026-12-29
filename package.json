@@ -1,7 +1,7 @@
 {
   "name": "astricut",
-  "version": "1.6.6",
-  "description": "Local AstriCut Grbl simulator bench based on gSender v1.6.6",
+  "version": "1.7.0",
+  "description": "AstriCut G-code sender, based on gSender v1.6.6",
   "author": {
     "name": "Sienci Labs <hi@sienci.com>",
     "email": "hi@sienci.com"
@@ -28,7 +28,7 @@
   "preferGlobal": true,
   "scripts": {
     "start": "bash ./astricut --built",
-    "dev": "bash ./astricut",
+    "dev": "node bench/dev.mjs",
     "electron:dev": "bash ./astricut",
     "build": "node esbuild.config.js --prebuild-only && node esbuild.config.js --target=all && node bench/build-preview.cjs && cd src/app && vite build --outDir ../../output/renderer",
     "test": "jest --config jest.config.js"

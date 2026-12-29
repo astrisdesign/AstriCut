@@ -63,6 +63,7 @@ input {
 }
 button,
 .button {
+    white-space: nowrap;
     cursor: pointer;
 }
 button:hover:enabled,
@@ -98,7 +99,7 @@ aside section {
 }
 article,
 aside,
-.console {
+.link {
     display: flex;
     flex-direction: column;
 }
@@ -151,13 +152,34 @@ output {
     min-height: 2.6rem;
     color: #e3c9bd;
 }
-.console {
+/* Open traffic fills the height left in the side panel. Without room the side
+   panel scrolls, so this never shrinks below its contents. */
+.link:has(#traffic > [open]) {
+    flex: 1 0 auto;
+}
+#traffic:has(> [open]) {
+    flex: 1 0 auto;
+    display: flex;
+    min-height: 190px;
+}
+#traffic > details {
     flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+#traffic > details::details-content {
+    flex: 1;
+    min-height: 0;
+}
+#traffic > [open]::details-content {
+    display: flex;
+    flex-direction: column;
 }
 pre {
     height: 7rem;
     max-height: 24vh;
-    flex: 1;
+    flex: 1 0 7rem;
     overflow: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -186,23 +208,6 @@ form input {
 
 [hidden] {
     display: none !important;
-}
-nav {
-    display: flex;
-    background: #2a2a2a;
-    border-bottom: 1px solid #414141;
-    padding: 0 0.3rem;
-}
-nav button {
-    border: 0;
-    border-radius: 0;
-    border-bottom: 2px solid transparent;
-    background: transparent;
-    padding: 0.55rem 0.4rem;
-}
-nav button[aria-pressed="true"] {
-    border-bottom-color: #bf5967;
-    font-weight: 600;
 }
 @media (max-height: 550px) and (min-width: 561px) {
     :root {
@@ -253,10 +258,34 @@ nav button[aria-pressed="true"] {
     color: #ffd4ce;
     border-color: #ad635b;
 }
-details summary {
+summary {
     cursor: pointer;
     font-weight: 600;
-    padding: 0.6rem;
+    padding: 0.45rem 40px 0.45rem 0.7rem;
+    background: #2a2a2a;
+}
+[open] > summary {
+    border-bottom: 1px solid #414141;
+}
+#jog details,
+#traffic {
+    border-top: 1px solid #414141;
+}
+summary button {
+    float: right;
+    padding: 0 0.5rem;
+}
+#goto {
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding: 0.2rem 0.65rem 0.6rem;
+}
+#goto small {
+    flex-basis: 100%;
+}
+#go {
+    /* Keeps its width when it reads Cancel. */
+    min-width: 4.6rem;
 }
 .pad label {
     display: flex;
@@ -289,7 +318,8 @@ select {
     border-bottom: 1px solid #414141;
     min-width: 0;
 }
-#program-warnings {
+#program-warnings,
+#machine-warnings {
     padding: 0.4rem 0.65rem;
     color: #ffc477;
 }
@@ -303,6 +333,7 @@ select {
     text-overflow: ellipsis;
 }
 #progress {
+    flex: none;
     margin-left: auto;
     color: #bbb;
     font-variant-numeric: tabular-nums;
@@ -423,9 +454,6 @@ select {
     aside section {
         flex-shrink: 0;
     }
-    .console {
-        min-height: 140px;
-    }
     #canvas {
         min-height: 90px;
     }
@@ -528,7 +556,7 @@ article {
     right: 4px;
     z-index: 1;
 }
-.settings-host > :is(h2, nav, details, .files),
+.settings-host > :is(h2, .files),
 header.settings-host,
 .strip.settings-host,
 .bar.settings-host {
@@ -579,4 +607,86 @@ header.settings-host,
 }
 .setter-coordinates input {
     width: 100%;
+}
+
+/* Jog Speed | name, and Spindle RPM | speed | Off. */
+.jog-speed {
+    display: flex;
+    align-items: stretch;
+    border: 1px solid #535d60;
+    border-radius: 5px;
+    background: #2a3033;
+    overflow: hidden;
+}
+.jog-speed :is(span, label) {
+    padding: 0.35rem 0.55rem;
+    border-right: 1px solid #535d60;
+}
+.jog-speed select {
+    border: 0;
+    border-radius: 0;
+    font-weight: 600;
+    color: #ffc49a;
+    cursor: pointer;
+}
+#spindle input {
+    width: 4.2rem;
+    border: 0;
+    border-radius: 0;
+    font-weight: 600;
+    text-align: right;
+    color: #ffc49a;
+}
+#spindle button {
+    /* Same width On and Off. */
+    min-width: 3rem;
+    border: 0;
+    border-left: 1px solid #535d60;
+    border-radius: 0;
+    font-weight: 600;
+}
+#spindle [aria-pressed='true'] {
+    background: #a8501f;
+    color: white;
+    opacity: 1;
+}
+.jog-speed:focus-within {
+    outline: 2px solid white;
+}
+#jog-info {
+    font-weight: 400;
+    color: #bbb;
+    margin-left: auto;
+}
+#jog-mode {
+    /* Same width in both modes, beside the settings gear. */
+    min-width: 6.6rem;
+    margin: -3px 0;
+    padding: 0.1rem 0.5rem;
+}
+[data-jog] {
+    touch-action: none;
+    user-select: none;
+}
+#key-help {
+    grid-template-columns: auto 1fr;
+    gap: 0.25rem 0.8rem;
+}
+#ask {
+    background: #282828;
+    color: inherit;
+    border: 1px solid #777;
+    border-radius: 7px;
+    max-width: 24rem;
+}
+#ask::backdrop {
+    background: #0008;
+}
+#ask .row {
+    justify-content: flex-end;
+    padding: 0;
+}
+#ask-yes:focus {
+    outline: 2px solid white;
+    background: #3a594d;
 }
