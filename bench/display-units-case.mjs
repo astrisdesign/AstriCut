@@ -14,10 +14,16 @@ export async function displayUnitsCase(page, sim, machineFile) {
     await page.locator('#offset').fill('12.7');
     await page.locator('#offset').press('Enter');
     await click('[title="Tool offset settings"]');
-    await click('#capture');
-    await page.locator('#setter-x').fill('-25.4');
-    await page.locator('#setter-y').fill('-1222');
-    await page.locator('#setter-z').fill('-15');
+    // Typing right after a capture wins over the captured position, which arrives later.
+    await page.evaluate(() => {
+        document.querySelector('#capture').click();
+        for (const [axis, value] of [['x', '-25.4'], ['y', '-1222'], ['z', '-15']]) {
+            const field = document.querySelector('#setter-' + axis);
+            field.value = value;
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    });
+    await page.waitForFunction(() => document.querySelector('#setter-position').textContent.includes('X -1.500'));
     await click('#save-setter');
     await page.waitForFunction(() => document.querySelector('#setter-position').textContent.includes('X -25.400'));
     const initial = motion();

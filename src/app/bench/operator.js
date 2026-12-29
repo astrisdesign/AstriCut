@@ -252,12 +252,15 @@ function enteredSetter() {
 }
 function saveSetter(pos) {
     if (!capturePosition() || !validSetter(pos)) return;
+    const typed = AXES.map((axis) => drafts['setter-' + axis]);
     socket.emit('config:save-setter', machineProfile.id, { x: pos.x, y: pos.y, approachZ: pos.z }, (err, saved) => {
         if (err) {
             note = 'Not saved: ' + err;
         } else {
             Object.assign(machineProfile, saved);
-            for (const axis of AXES) showDraft('setter-' + axis, setter()[axis]);
+            // Keep what was typed while the save was on its way.
+            if (AXES.every((axis, i) => Object.is(drafts['setter-' + axis], typed[i])))
+                for (const axis of AXES) showDraft('setter-' + axis, setter()[axis]);
         }
         render();
     });
