@@ -112,20 +112,20 @@
           <details data-panel="tool" open>
             <summary>Tool offset</summary>
             <div class="pad">
-              <label class="axis offset" id="offset-field"
-                ><span>Z</span
-                ><input
-                  id="offset" title="Offset must be a number within ±300 mm"
-                  inputmode="decimal"
-                  autocomplete="off"
-                  aria-label="Tool offset (mm)"
-                  placeholder="—"
-                ></label
-              ><small id="tool-state"></small>
               <div class="row">
-                <button data-probe="measure">Measure Offset</button
-                ><button data-probe="update">Update Tool</button>
+                <label class="axis offset" id="offset-field"
+                  ><span>Z</span
+                  ><input
+                    id="offset" title="Offset must be a number within ±300 mm"
+                    inputmode="decimal"
+                    autocomplete="off"
+                    aria-label="Tool offset (mm)"
+                    placeholder="—"
+                  ></label
+                ><button data-probe="measure">Measure<br>Offset</button
+                ><button data-probe="update">Update<br>Tool</button>
               </div>
+              <small id="tool-state"></small>
               <small id="probe-note"></small>
             </div>
           </details>
