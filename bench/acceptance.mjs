@@ -56,8 +56,11 @@ const exe = process.env.ASTRICUT_PACKAGE_EXE;
 // Packaged cases each own a process, so they run side by side on separate ports.
 const workers = exe ? Number(process.env.WORKERS || 4) : 1;
 let browser;
+// The longest cases come first, so the workers finish together.
 const cases = [
+    'jogging',
     'shapeoko setup',
+    'key bindings',
     'display units',
     'clean',
     'buffer pressure',
@@ -69,8 +72,6 @@ const cases = [
     'socket drop',
     'reconnect',
     'split replies',
-    'jogging',
-    'key bindings',
     'homing lock',
     'manual commands',
     'renderer reload',

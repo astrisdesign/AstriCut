@@ -100,6 +100,8 @@ export async function setupCase(page, sim, sensor, machineFile) {
     assert(await page.locator('[data-probe=measure]').isEnabled());
     await page.keyboard.press('4');
     assert.equal(await page.locator('#jog-speed').inputValue(), 'Rapid');
+    await page.keyboard.press('j');
+    assert.equal(await page.locator('#jog-mode').innerText(), 'Step');
     for (const cog of await page.locator('.cog').all()) {
         const expected = (await cog.getAttribute('title')).replace(
             / settings$/,

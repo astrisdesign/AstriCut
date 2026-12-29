@@ -37,28 +37,34 @@ const tools = (page, sim) => {
 export async function jogCase(page, sim, sensor) {
     const { wait, until, jogs, cancels, settled, home } = tools(page, sim);
     const down = (key) => page.keyboard.down(key), up = (key) => page.keyboard.up(key);
-    // Unreferenced: a hold gives one step and an explanation.
+    const mode = (name) => until(async () => (await page.locator('#jog-mode').innerText()) === name, name + ' mode');
+    const stopped = async (label) => {
+        const at = await page.locator('#position').innerText();
+        await wait(500);
+        assert.equal(await page.locator('#position').innerText(), at, label);
+    };
+    await mode('Continuous');
+    // Before homing a hold also runs, and stops on release.
     await down('ArrowLeft');
-    await wait(700);
+    await until(() => jogs().at(-1) === '$J=G53 G90 G21 X-1235.500 F1016', 'unreferenced hold');
     await up('ArrowLeft');
-    await until(() => jogs().length === 1, 'single step');
-    assert.match(await page.locator('#job').innerText(), /Home the machine to jog continuously/);
     await settled();
     await home();
-    // Referenced: the hold runs to the limit and stops on release.
+    // One command per hold: no step first. It ends at the limit or on release.
+    let sent = jogs().length, before = cancels();
     await down('ArrowLeft');
     await until(() => jogs().at(-1) === '$J=G53 G90 G21 X-1237.000 F1016', 'held jog');
     await wait(900);
-    assert.equal(cancels(), 0, 'the watchdog leaves a held key alone');
+    assert.equal(jogs().length, sent + 1, 'a hold sends one jog');
+    assert.equal(cancels(), before, 'the watchdog leaves a held key alone');
     await up('ArrowLeft');
-    await until(() => cancels() === 1, 'release cancels');
+    await until(() => cancels() === before + 1, 'release cancels');
     await settled();
     const x = Number((await page.locator('#position').innerText()).match(/X (-?[\d.]+)/)[1]);
     assert(x < -8 && x > -60, 'stopped part way, at ' + x);
     // Two arrows jog at 45 degrees. Dropping one continues along the other.
     await down('ArrowLeft');
     await down('ArrowDown');
-    await until(() => /^\$J=G91 G21 X-0\.254 Y-0\.254 /.test(jogs().at(-1)), 'diagonal step');
     await until(() => /^\$J=G53 G90 G21 X-[\d.]+ Y-1237\.000 F1016$|^\$J=G53 G90 G21 X-1237\.000 Y-[\d.]+ F1016$/.test(jogs().at(-1)), 'diagonal hold');
     await up('ArrowLeft');
     await until(() => /^\$J=G53 G90 G21 Y-1237\.000 /.test(jogs().at(-1)), 'remaining axis');
@@ -66,6 +72,30 @@ export async function jogCase(page, sim, sensor) {
     await page.evaluate(() => window.dispatchEvent(new Event('blur')));
     await until(() => cancels() > count, 'focus loss cancels');
     await up('ArrowDown');
+    await settled();
+    // A tap must not outrun its own cancel, however short it is.
+    await page.locator('#jog-speed').selectOption('Rapid');
+    for (const hold of [0, 5, 15, 35, 60]) {
+        sent = jogs().length;
+        await page.keyboard.press('ArrowDown', { delay: hold });
+        await until(() => jogs().length === sent + 1, 'tap of ' + hold + ' ms');
+        await settled();
+        await stopped('still after a tap of ' + hold + ' ms');
+    }
+    // A press while the last jog still slows down starts as soon as it stops.
+    await down('ArrowDown');
+    await wait(300);
+    await up('ArrowDown');
+    sent = jogs().length;
+    await down('ArrowLeft');
+    await until(() => jogs().length === sent + 1, 'press while stopping');
+    await wait(300);
+    assert.equal(jogs().length, sent + 1);
+    assert.equal(await page.locator('#machine').innerText(), 'Jog');
+    // A new speed applies to the jog in progress.
+    await page.keyboard.press('3');
+    await until(() => /^\$J=G53 .*X-1237\.000 F1016$/.test(jogs().at(-1)), 'speed change while held');
+    await up('ArrowLeft');
     await settled();
     // Opposite arrows cancel out.
     count = jogs().length;
@@ -111,10 +141,39 @@ export async function jogCase(page, sim, sensor) {
     await sim.refresh?.();
     assert.equal(jogs().length, count);
     await page.keyboard.press('PageUp');
-    await until(() => /Z0\.254 /.test(jogs().at(-1)), 'retract allowed');
-    // Quick taps queue instead of being lost.
+    await until(() => / Z-1\.500 /.test(jogs().at(-1)), 'retract allowed');
+    // J, the button and its copy in Settings switch modes and agree.
     sensor.contact = false;
     await settled();
+    await page.keyboard.press('j');
+    await mode('Step');
+    await page.locator('#jog .cog').click();
+    const copy = page.locator('#setting-values button');
+    assert.equal(await copy.innerText(), 'Step');
+    await page.keyboard.press('j');
+    await mode('Continuous');
+    assert.equal(await copy.innerText(), 'Continuous');
+    await copy.click();
+    await mode('Step');
+    assert.equal(await copy.innerText(), 'Step');
+    await page.locator('#close-settings').click();
+    await page.locator('#jog-mode').click();
+    await mode('Continuous');
+    await page.locator('#jog-mode').click();
+    await mode('Step');
+    // Step: one per press, however long it is held. Two arrows step together.
+    count = jogs().length;
+    await down('ArrowLeft');
+    await wait(800);
+    await up('ArrowLeft');
+    await settled();
+    assert.deepEqual(jogs().slice(count), ['$J=G91 G21 X-0.254 F1016']);
+    await Promise.all([down('ArrowLeft'), down('ArrowDown')]);
+    await until(() => /^\$J=G91 G21 X-0\.254 Y-0\.254 /.test(jogs().at(-1)), 'diagonal step');
+    await up('ArrowLeft');
+    await up('ArrowDown');
+    await settled();
+    // Quick taps queue instead of being lost.
     count = jogs().length;
     for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
     await until(() => jogs().length === count + 4, 'four steps');
@@ -211,6 +270,7 @@ export async function keyCase(page, sim) {
     const { wait, until, settled, home, tap, jogs } = tools(page, sim);
     const wrote = (line) => sim.trace.lines.filter((l) => l === line).length;
     await home();
+    await page.keyboard.press('j');
     // Move clear of the home corner so every direction has room.
     await page.keyboard.press('4');
     for (const key of ['ArrowLeft', 'ArrowDown', '-']) await tap(key);
@@ -281,5 +341,6 @@ export async function lockCase(page, sim) {
     ]);
     if (shown.reason || done.reason) throw shown.reason || done.reason;
     assert.equal(await machine(), 'Idle');
+    await page.keyboard.press('j');
     assert.equal(await tap('ArrowLeft'), '$J=G91 G21 X-0.254 F1016');
 }

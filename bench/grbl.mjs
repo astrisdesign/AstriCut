@@ -41,6 +41,7 @@ export function simulator({
             finish = 0;
         // Jogs take their real duration and can be cancelled part way.
         let jogs = [],
+            slowing = 0,
             homingQuery = false;
         const position = { X: 0, Y: 0, Z: 0 };
         const offsets = Array.from({ length: 6 }, () => ({ X: 0, Y: 0, Z: 0 }));
@@ -74,7 +75,7 @@ export function simulator({
                 const { from, to, start, end } = jogs[0];
                 const part = Math.max(0, (now - start) / (end - start));
                 for (const axis of ['X', 'Y', 'Z']) position[axis] = from[axis] + (to[axis] - from[axis]) * part;
-            } else if (mode === 'Jog') mode = 'Idle';
+            } else if (mode === 'Jog' && now >= slowing) mode = 'Idle';
             if (position.Z > sensor.trip) pin = false;
         };
         const status = () => {
@@ -152,8 +153,10 @@ export function simulator({
                 let feed = Number(/F([\d.]+)/.exec(cmd)?.[1]) * inch;
                 if (!feed) return reply('error:22');
                 delta.forEach((d, i) => { if (d) feed = Math.min(feed, (settings['$11' + i] * distance) / d); });
+                // A jog that arrives while another is being cancelled is flushed with it.
+                if (Date.now() < slowing) return reply('ok');
                 const start = Math.max(Date.now(), jogs.at(-1)?.end || 0);
-                if (distance) jogs.push({ from, to, start, end: start + (distance / feed) * 60000 });
+                if (distance) jogs.push({ from, to, start, end: start + (distance / feed) * 60000, feed });
                 target = { ...to };
                 if (jogs.length) mode = 'Jog';
                 if (record) trace.acked.push(cmd);
@@ -299,19 +302,14 @@ export function simulator({
                         status();
                     }
                     if (b === 133) {
-                        pending = pending.filter((queued) => {
-                            if (!queued.startsWith('$J=')) return true;
-                            bytes -= queued.length + 1;
-                            reply('ok');
-                            return false;
-                        });
-                        if (mode === 'Jog') {
-                            moveJogs();
+                        // Like Grbl: ignored unless a jog is moving, even with one in the
+                        // receive buffer. The jog then slows down at $120-$122.
+                        if (mode === 'Jog') moveJogs();
+                        if (mode === 'Jog' && jogs.length) {
+                            slowing = Date.now() + (jogs[0].feed / 60 / 500) * 1000;
                             jogs = [];
                             target = { ...position };
-                            mode = 'Idle';
                         }
-                        status();
                     }
                     if (b === 24) {
                         if (mode === 'Home') reply('ALARM:6');

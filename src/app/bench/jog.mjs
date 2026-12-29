@@ -28,11 +28,13 @@ export function stepMove(position, vector, step, travel, limited) {
 
 // Machine target of a held jog: a 45 degree line that ends at the first limit.
 // An axis already at its limit drops out, so the other can continue.
-export function holdTarget(position, vector, travel) {
+// An axis without a known limit gets its full travel from here.
+export function holdTarget(position, vector, travel, limited = () => true) {
     const room = {};
     for (const axis of AXES) {
         if (!vector[axis]) continue;
-        const left = vector[axis] > 0 ? travel[axis][1] - position[axis] : position[axis] - travel[axis][0];
+        const left = !limited(axis, vector[axis]) ? travel[axis][1] - travel[axis][0]
+            : vector[axis] > 0 ? travel[axis][1] - position[axis] : position[axis] - travel[axis][0];
         if (left > 0.02) room[axis] = left;
     }
     const distance = Math.min(...Object.values(room));

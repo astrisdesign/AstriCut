@@ -165,6 +165,10 @@ class GrblController {
 
 	queryTimer = null;
 
+	jogTimer = null;
+
+	jogStopping = false;
+
 	timePaused = null;
 
 	// $$ is waiting for a machine state that accepts $ commands
@@ -749,6 +753,14 @@ class GrblController {
 				this.requestInit();
 			}
 
+			if (this.jogTimer) {
+				this.state = this.runner.state;
+				this.emit("controller:state", GRBL, this.state);
+				if (res.activeState !== "Jog" && !this.feeder.hasOutstanding()) {
+					this.stopJogPoll();
+				}
+			}
+
 			if (this.homingStarted) {
 				this.homingFlagSet = determineMachineZeroFlagSet(res, this.settings);
 				this.emit("homing:flag", this.homingFlagSet);
@@ -840,6 +852,7 @@ class GrblController {
 
 			// Feeder
 			this.feeder.ack();
+			this.recancelJog();
 			this.feeder.next();
 		});
 
@@ -896,6 +909,7 @@ class GrblController {
 
 			// Feeder
 			this.feeder.ack();
+			this.recancelJog();
 			this.feeder.next();
 		});
 
@@ -1055,7 +1069,7 @@ class GrblController {
 			intervalTimer: 200,
 		});
 
-		const queryStatusReport = () => {
+		this.queryStatusReport = () => {
 			// Check the ready flag
 			if (!this.ready) {
 				return;
@@ -1186,7 +1200,7 @@ class GrblController {
 			}
 
 			// ? - Status Report
-			queryStatusReport();
+			this.queryStatusReport();
 
 			// $G - Parser State
 			queryParserState();
@@ -1364,7 +1378,43 @@ class GrblController {
 		this.actionTime.senderFinishTime = 0;
 	}
 
+	// The 250 ms query timer is too slow to follow a jog. Poll faster while one
+	// moves, and faster still while it stops, so the next can start at once.
+	pollJog() {
+		clearTimeout(this.jogTimer);
+		this.jogTimer = setTimeout(
+			() => {
+				if (this.isClose()) {
+					this.stopJogPoll();
+					return;
+				}
+				this.queryStatusReport();
+				this.pollJog();
+			},
+			this.jogStopping ? 25 : 100,
+		);
+	}
+
+	stopJogPoll() {
+		clearTimeout(this.jogTimer);
+		this.jogTimer = null;
+		if (this.jogStopping) {
+			this.jogStopping = false;
+			this.emit("jog:stopped");
+		}
+	}
+
+	// Grbl ignores a jog cancel that overtakes its jog in the receive buffer.
+	// Repeat it once that jog is acknowledged, or it would run to its end.
+	recancelJog() {
+		if (this.jogStopping) {
+			this.write("\x85");
+		}
+	}
+
 	destroy() {
+		clearTimeout(this.jogTimer);
+		this.jogTimer = null;
 		if (this.queryTimer) {
 			clearInterval(this.queryTimer);
 			this.queryTimer = null;
@@ -2078,6 +2128,10 @@ class GrblController {
 				if (!this.feeder.isPending()) {
 					this.feeder.next();
 				}
+				if (data.some((line) => line.startsWith("$J="))) {
+					this.jogStopping = false;
+					this.pollJog();
+				}
 			},
 			"gcode:test": () => {
 				this.feederCB = () => {
@@ -2229,11 +2283,13 @@ class GrblController {
 				this.write("\x85");
 			},
 			"jog:cancel": () => {
+				this.jogStopping = true;
 				// Jogs still queued here would otherwise start after the cancel.
 				this.feeder.state.queue = this.feeder.state.queue.filter(
 					({ command }) => !command.startsWith("$J="),
 				);
 				this.write("\x85");
+				this.pollJog();
 			},
 			"macro:run": () => {
 				let [id, context = {}, callback = noop] = args;

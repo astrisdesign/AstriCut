@@ -38,15 +38,16 @@ AstriCut connects only to addresses on this computer, and only to those in a mac
 |---|---|
 | Arrow keys | Jog X and Y. Two arrows together jog at 45° |
 | `-` / `+`, or Page Down / Page Up | Jog Z down / up |
+| `J` | Switch between continuous and step jogging |
 | `1` `2` `3` `4` | Jog speed: Micro, Slow, Normal, Rapid |
 | `X` `Y` `Z` | Zero that axis, after a prompt |
 | Home | Home all axes, after a prompt |
 
-In a prompt, Enter confirms and Escape cancels. Tap a jog key for one step, or hold it to keep moving until you let go. Holding needs a homed machine, because the jog ends at the travel limits; before homing, each press moves one step. The on-screen jog buttons work the same way. A held jog also stops if the window loses focus or stops responding, or if AstriCut exits.
+In a prompt, Enter confirms and Escape cancels. In continuous mode the machine moves while a jog key is held. In step mode each press moves one step. The button in the Jog header shows the mode and switches it, and the choice is remembered. The on-screen jog buttons work the same way. On a homed machine a jog ends at the travel limits. **Before homing AstriCut does not know where those limits are, so a held jog can run into the end of the machine.** A held jog also stops if the window loses focus or stops responding, or if AstriCut exits.
 
 **Go To** in the Jog panel moves to a typed position in the selected work system, in the display units. A blank axis stays where it is. It needs a homed machine, uses the selected jog speed, and refuses a position outside the travel. Z rises before X and Y move, and lowers after them. While it moves, **Go** becomes **Cancel**. Like a jog, it also stops if the window loses focus.
 
-| Jog speed | Step | Feed |
+| Jog speed | Step (step mode) | Feed |
 |---|---|---|
 | Micro | 0.001 in | 2 in/min |
 | Slow | 0.005 in | 10 in/min |

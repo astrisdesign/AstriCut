@@ -10,7 +10,7 @@ import path from 'path';
 
 const AXES = ['x', 'y', 'z'];
 const ACTIONS = [
-    'home', 'zero-x', 'zero-y', 'zero-z', 'zero-all',
+    'home', 'zero-x', 'zero-y', 'zero-z', 'zero-all', 'jog-mode',
     ...AXES.flatMap((axis) => [`jog-${axis}-minus`, `jog-${axis}-plus`]),
     ...Array.from({ length: 9 }, (_, i) => `jog-speed-${i + 1}`),
 ];

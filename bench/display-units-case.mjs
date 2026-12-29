@@ -42,6 +42,8 @@ export async function displayUnitsCase(page, sim, machineFile) {
     assert.match(await text('setter-position'), /X -1.00000.* in/);
     assert.equal(await text('bounds'), '1.0000 × 0.5000 × 0.0000 in');
     assert.match(await text('feed-rate'), /in\/min$/);
+    assert.equal(await text('jog-info'), '40 in/min');
+    await page.keyboard.press('j');
     assert.equal(await text('jog-info'), 'Step 0.01 in · 40 in/min');
     assert.match(await text('position'), /X -0.05906.* in/);
     assert.equal(await text('wx'), '-0.05906');

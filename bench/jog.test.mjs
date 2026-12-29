@@ -29,6 +29,10 @@ test('held jogs run at 45 degrees to the first limit', () => {
     assert.deepEqual(holdTarget(at, { z: -1 }, travel), { z: -155 });
     assert.deepEqual(holdTarget({ ...at, x: -1.5 }, { x: 1, y: 1 }, travel), { y: -1.5 });
     assert.deepEqual(holdTarget({ ...at, x: -1.5 }, { x: 1 }, travel), {});
+    // Without a reference the upper limits are unknown.
+    const lowerZ = (axis, sign) => axis === 'z' && sign < 0;
+    assert.deepEqual(holdTarget({ x: 0, y: 0, z: 0 }, { x: 1 }, travel, lowerZ), { x: 1235.5 });
+    assert.deepEqual(holdTarget({ x: 0, y: 0, z: 0 }, { z: -1 }, travel, lowerZ), { z: -155 });
 });
 
 test('Go To raises Z before X and Y travel and lowers it after', () => {

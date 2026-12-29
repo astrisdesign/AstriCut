@@ -635,7 +635,13 @@ header.settings-host,
 #jog-info {
     font-weight: 400;
     color: #bbb;
-    margin-right: 30px;
+    margin-left: auto;
+}
+#jog-mode {
+    /* Same width in both modes, beside the settings gear. */
+    min-width: 6.6rem;
+    margin: -3px 0;
+    padding: 0.1rem 0.5rem;
 }
 [data-jog] {
     touch-action: none;

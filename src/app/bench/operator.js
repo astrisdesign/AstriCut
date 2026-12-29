@@ -90,9 +90,12 @@ function renderDimensions() {
     $('display-units').setAttribute('aria-label', 'Display units: ' + unit() + '. ' + $('display-units').title);
     $('display-units').setAttribute('aria-pressed', String(inches));
     $('jog-info').textContent = speed
-        ? 'Step ' + Number(dim(speed.stepInches * 25.4, 4)) + ' ' + unit() + ' · ' +
+        ? (continuous ? '' : 'Step ' + Number(dim(speed.stepInches * 25.4, 4)) + ' ' + unit() + ' · ') +
           (speed.inchesPerMinute === 'max' ? 'full rapid' : Number(dim(speed.inchesPerMinute * 25.4, 2)) + ' ' + unit() + '/min')
         : '';
+    $('jog-mode').textContent = continuous ? 'Continuous' : 'Step';
+    $('jog-mode').title = 'Switch to ' + (continuous ? 'step' : 'continuous') + ' jogging';
+    $('jog-mode').setAttribute('aria-label', 'Jog mode: ' + $('jog-mode').textContent + '. ' + $('jog-mode').title);
     for (const label of document.querySelectorAll('[data-unit]')) label.textContent = unit();
     for (const axis of ['x', 'y', 'z']) {
         const input = $('setter-' + axis);
@@ -139,14 +142,20 @@ function showPage(name) {
         Toolpath: ['View', '[data-view]'],
         'Machine controls': ['Work system', '#wcs'],
         Connection: ['Configuration folder', config.dir || '—'],
-        Jog: ['Jog speed', '#jog-speed'],
+        Jog: ['Jog mode', '#jog-mode', 'Jog speed', '#jog-speed'],
         'Job overrides': ['Feed', '[data-override="feedOverride"]'],
         'Controller traffic': ['Traffic log', '#clear'],
     };
     const box = $('setting-values');
     box.replaceChildren();
     if (!controls[name]) return;
-    const [label, target] = controls[name];
+    for (let i = 0; i < controls[name].length; i += 2) showControl(name, box, ...controls[name].slice(i, i + 2));
+}
+// The hotkeys work while Settings is open, so keep its copies current.
+function refreshJogPage() {
+    if ($('settings').open && $('page').value === 'Jog') showPage('Jog');
+}
+function showControl(name, box, label, target) {
     const heading = document.createElement('h3');
     heading.textContent = label;
     box.append(heading);
@@ -453,8 +462,12 @@ function selectMachine(id) {
 function selectSpeed(name) {
     speed = machineProfile.jogSpeeds.find((s) => s.name === name) || speed;
     $('jog-speed').value = speed.name;
-    if (jogging?.held) restartJog();
+    if (jogging?.held) {
+        cancel();
+        startIn(0);
+    }
     renderDimensions();
+    refreshJogPage();
 }
 $('machine-profile').onchange = () => selectMachine($('machine-profile').value);
 // Leaving focus on a menu would swallow the next jog key.
@@ -465,6 +478,7 @@ $('jog-speed').onchange = () => {
 const describe = {
     home: () => 'Home all axes',
     'zero-all': () => 'Zero all axes',
+    'jog-mode': () => 'Continuous / step jog',
     zero: (axis) => 'Zero ' + axis.toUpperCase(),
     jog: (axis, way) => 'Jog ' + axis.toUpperCase() + (way === 'plus' ? '+' : '−'),
     speed: (n) => 'Jog speed: ' + (machineProfile?.jogSpeeds[n - 1]?.name || n),
@@ -484,7 +498,7 @@ function showBindings() {
         label.textContent = actionLabel(action);
         return [key, label];
     }), Object.assign(document.createElement('small'), {
-        textContent: 'Tap a jog key for one step or hold to keep moving.',
+        textContent: 'Continuous moves while a jog key is held. Step moves once per press.',
         style: 'grid-column: 1 / -1',
     }));
 }
@@ -526,13 +540,13 @@ socket.on('serialport:close', () => interrupt('Controller disconnected'));
 socket.on('controller:heartbeat', (contact) => {
     const changed = probeContact !== contact;
     probeContact = contact;
-    if (contact && jogging?.down) cancel();
+    if (contact && jogging?.down) leave();
     const recovered = statusStale;
     statusStale = false;
     clearTimeout(heartbeatTimer);
     heartbeatTimer = setTimeout(() => {
         statusStale = true;
-        cancel();
+        leave();
         render();
     }, 1500);
     // Grbl rounds to whole motor steps, so a settled jog may miss its target slightly.
@@ -587,9 +601,9 @@ socket.on('controller:state', (_, state) => {
         saveTool();
     }
     if (probe && machine === 'Idle') advanceProbe(pos);
-    if (fault || !['Idle', 'Jog', 'Run'].includes(machine)) cancel();
-    if (jogging && machine === 'Idle' && (jogging.stopping ||
-        AXES.every((a) => jogging.target[a] === undefined || Math.abs(Number(pos?.[a]) - jogging.target[a]) < 0.02)))
+    if (fault || !['Idle', 'Jog', 'Run'].includes(machine)) leave();
+    if (jogging?.target && machine === 'Idle' &&
+        AXES.every((a) => jogging.target[a] === undefined || Math.abs(Number(pos?.[a]) - jogging.target[a]) < 0.02))
         jogging = null;
     if (pending && canApply()) settle();
     if (note.endsWith('Retract.') && !status.pinState?.P) note = '';
@@ -1034,7 +1048,7 @@ function zero(axes) {
     cmd('gcode', 'G10 L20 P0 ' + [...axes].map((a) => a + '0').join(' '));
     render();
 }
-// Status arrives every 250 ms, so a key can follow a finished jog before we know it ended.
+// Status lags the machine, so a key can follow a finished jog before we know it ended.
 async function jogDone() {
     releaseAll();
     if (jogging?.held) cancel();
@@ -1057,13 +1071,26 @@ $('wcs').onchange = () => {
     $('wcs').blur();
 };
 // Jogging. `held` maps each pressed key or button to its axis and direction.
-// A tap sends one step. After HOLD ms the jog runs to the travel limit and is
-// cancelled on release. CHORD ms lets two arrows start together as a diagonal.
-const HOLD = 280, CHORD = 45;
+// Continuous: runs towards the travel limit and is cancelled on release.
+// Step: one step per press. CHORD ms lets two arrows start together as a
+// diagonal. After one of them is let go, REGRIP ms lets the other follow.
+const CHORD = 30, REGRIP = 50;
 const held = new Map();
-let stepped = false,
-    holdTimer,
+let continuous = localStorage.getItem('astricut.jogMode') !== 'step',
+    tapped = false,
+    startTimer,
     aliveTimer;
+function setJogMode(on) {
+    leave();
+    continuous = on;
+    localStorage.setItem('astricut.jogMode', on ? 'continuous' : 'step');
+    renderDimensions();
+    refreshJogPage();
+}
+$('jog-mode').onclick = () => {
+    setJogMode(!continuous);
+    $('jog-mode').blur();
+};
 function heldVector() {
     const last = [...held.values()].at(-1);
     const vector = {};
@@ -1074,6 +1101,8 @@ function heldVector() {
 const still = (vector) => !AXES.some((axis) => vector[axis]);
 const position = () => Object.fromEntries(AXES.map((axis) =>
     [axis, jogging?.target?.[axis] ?? Number(status.mpos?.[axis])]));
+// Without a reference only the lower Z limit applies.
+const limited = (axis, sign) => referenced || (axis === 'z' && sign < 0);
 function sendJog(vector, target, line, isHeld) {
     pending = null;
     notice = '';
@@ -1089,39 +1118,24 @@ function feedFor(vector) {
     }
     return feed;
 }
-function step(vector) {
+function jog(vector, run) {
     if (!canJog() || still(vector) || (vector.z < 0 && probeContact)) return;
     const from = position();
     if (!AXES.every((axis) => Number.isFinite(from[axis]))) return;
-    // Without a reference only the lower Z limit applies.
-    const move = stepMove(from, vector, speed.stepInches * 25.4, machineProfile.travel,
-        (axis, sign) => referenced || (axis === 'z' && sign < 0));
     const feed = feedFor(vector);
-    if (!feed || !words(move)) return;
-    const target = Object.fromEntries(Object.entries(move).map(([axis, d]) => [axis, from[axis] + d]));
-    sendJog(vector, target, '$J=G91 G21 ' + words(move) + ' F' + feed, false);
-}
-function holdJog() {
-    clearTimeout(holdTimer);
-    if (!held.size) return;
-    const vector = heldVector();
-    if (still(vector) || (vector.z < 0 && probeContact)) return;
-    if (!referenced) {
-        notice = 'Home the machine to jog continuously. Each press moves one step.';
-        render();
-        return;
+    if (!feed) return;
+    if (run) {
+        const target = holdTarget(from, vector, machineProfile.travel, limited);
+        if (!words(target)) return;
+        sendJog(vector, target, '$J=G53 G90 G21 ' + words(target) + ' F' + feed, true);
+        clearInterval(aliveTimer);
+        aliveTimer = setInterval(() => cmd('jog:alive'), 150);
+    } else {
+        const move = stepMove(from, vector, speed.stepInches * 25.4, machineProfile.travel, limited);
+        if (!words(move)) return;
+        const target = Object.fromEntries(Object.entries(move).map(([axis, d]) => [axis, from[axis] + d]));
+        sendJog(vector, target, '$J=G91 G21 ' + words(move) + ' F' + feed, false);
     }
-    if (!canJog()) {
-        // Waiting for the previous jog to stop.
-        if (jogging?.stopping) holdTimer = setTimeout(holdJog, 30);
-        return;
-    }
-    const target = holdTarget(position(), vector, machineProfile.travel);
-    const feed = feedFor(vector);
-    if (!feed || !words(target)) return;
-    sendJog(vector, target, '$J=G53 G90 G21 ' + words(target) + ' F' + feed, true);
-    clearInterval(aliveTimer);
-    aliveTimer = setInterval(() => cmd('jog:alive'), 150);
 }
 // Go To: a typed work position, sent in machine coordinates like a held jog.
 for (const axis of AXES) {
@@ -1167,37 +1181,52 @@ $('goto').onsubmit = (e) => {
     // Focus in a field would swallow the next jog key.
     if (jogging) document.activeElement?.blur();
 };
-function restartJog() {
-    // Fingers rarely lift together: after a tap, the remaining key must be held anew.
-    const moving = jogging?.held;
-    if (moving) cancel();
-    clearTimeout(holdTimer);
-    if (held.size) holdTimer = setTimeout(holdJog, moving ? CHORD : HOLD);
+function startIn(ms) {
+    clearTimeout(startTimer);
+    startTimer = setTimeout(startJog, ms);
 }
-function firstStep() {
-    clearTimeout(holdTimer);
-    stepped = true;
-    step(heldVector());
-    holdTimer = setTimeout(holdJog, HOLD);
+function startJog() {
+    clearTimeout(startTimer);
+    startTimer = null;
+    // jog:stopped calls again once the previous jog has stopped.
+    if (!held.size || jogging?.stopping) return;
+    tapped = false;
+    const vector = heldVector();
+    if (!continuous) held.clear();
+    jog(vector, continuous);
 }
 function press(id, axis, sign) {
-    if (held.has(id) || (!held.size && !canJog())) return;
-    if (!held.size) stepped = false;
+    if (held.has(id) || (!held.size && !canJog() && !jogging?.stopping)) return;
+    if (!held.size) tapped = true;
     held.set(id, { axis, sign });
-    if (stepped) return restartJog();
-    clearTimeout(holdTimer);
-    holdTimer = setTimeout(firstStep, CHORD);
+    if (jogging?.held) cancel();
+    // Only arrow keys can pair up, so Z and the screen buttons need no wait.
+    startIn(tapped && id !== 'button' && axis !== 'z' ? CHORD : 0);
 }
 function release(id) {
     if (!held.has(id)) return;
-    if (!stepped) firstStep();
+    // Let go before the pairing time was up.
+    if (tapped) startJog();
     held.delete(id);
-    restartJog();
+    if (jogging?.held) cancel();
+    if (held.size) startIn(REGRIP);
+    else releaseAll();
 }
 function releaseAll() {
     held.clear();
-    clearTimeout(holdTimer);
+    tapped = false;
+    clearTimeout(startTimer);
+    startTimer = null;
+    clearInterval(aliveTimer);
 }
+// The controller is idle again and no jog is left in its buffer.
+socket.on('jog:stopped', () => {
+    const resume = jogging?.stopping;
+    jogging = null;
+    if (!resume) releaseAll();
+    else if (held.size && !startTimer) startJog();
+    render();
+});
 document.querySelectorAll('[data-jog]').forEach((button) => {
     const direction = button.dataset.jog;
     const axis = direction[0].toLowerCase(), sign = direction.endsWith('−') ? -1 : 1;
@@ -1207,9 +1236,9 @@ document.querySelectorAll('[data-jog]').forEach((button) => {
         press('button', axis, sign);
     };
     button.onpointerup = button.onlostpointercapture = () => release('button');
-    // Enter or Space on a focused button.
+    // Enter or Space on a focused button has no release, so it always steps.
     button.onclick = (e) => {
-        if (e.detail === 0) step({ [axis]: sign });
+        if (e.detail === 0) jog({ [axis]: sign }, false);
     };
 });
 document.querySelectorAll('[data-probe]').forEach(
@@ -1293,15 +1322,18 @@ $('clear').onclick = () => {
     $('log').textContent = '';
 };
 const typing = (target) =>
-    target.closest?.('#settings, input, select, textarea, [contenteditable]');
+    target.closest?.('input, select, textarea, [contenteditable]');
+// Opening Settings moves the focus into it. Only the jog mode and speed keys work there.
+const inSettings = (target, action) => target.closest?.('#settings') && !/^jog-(mode|speed)/.test(action);
 window.addEventListener('keydown', (e) => {
     const action = config.bindings[e.key.length === 1 ? e.key.toLowerCase() : e.key];
-    if (!action || $('ask').open || typing(e.target) || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (!action || $('ask').open || typing(e.target) || inSettings(e.target, action) || e.ctrlKey || e.altKey || e.metaKey) return;
     e.preventDefault();
     if (e.repeat) return;
     const [verb, name, way] = action.split('-');
     if (verb === 'home') jogDone().then(() => $('home').onclick());
     else if (verb === 'zero') askZero(name === 'all' ? 'XYZ' : name.toUpperCase());
+    else if (name === 'mode') setJogMode(!continuous);
     else if (name === 'speed') {
         const chosen = machineProfile?.jogSpeeds[way - 1];
         if (chosen) selectSpeed(chosen.name);

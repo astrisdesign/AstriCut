@@ -243,6 +243,8 @@ class SerialConnection extends EventEmitter {
                 }
             });
 
+            // A jog cancel is a single byte. Do not hold it back to fill a packet.
+            this.port.setNoDelay(true);
             this.port.connect(ethernetPort, path);
         } else {
             this.port = new SerialPort({
