@@ -607,7 +607,13 @@ export async function spindleCase(page, sim) {
     await until(() => bytes(126) === 1 && moves() > paused, 'job continues');
     // Stop holds first, so the position survives and nothing is locked.
     const holds = bytes(33);
-    await page.locator('#stop').click();
+    // Clicked from inside the page: with several windows open, drawn frames and mouse input can come seconds late.
+    assert(await page.locator('#stop').evaluate((button) => {
+        const box = button.getBoundingClientRect();
+        const onTop = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === button;
+        if (onTop && !button.disabled) button.click();
+        return onTop && !button.disabled;
+    }), 'Stop can be clicked');
     await until(() => bytes(24) === 1, 'reset');
     assert.equal(bytes(33), holds + 1);
     await until(async () => (await machine()) === 'Idle', 'idle after Stop');
