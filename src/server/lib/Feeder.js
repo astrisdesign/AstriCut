@@ -31,6 +31,7 @@ class Feeder extends events.EventEmitter {
         pending: false,
         changed: false,
         outstanding: 0,
+        queries: 0, // $G lines sent, whose replies are counted as parser state
         interval: null
     };
 
@@ -100,6 +101,7 @@ class Feeder extends events.EventEmitter {
         this.state.queue = [];
         this.state.pending = false;
         this.state.outstanding = 0;
+        this.state.queries = 0;
         this.state.interval && clearInterval(this.state.interval);
         this.emit('change');
     }
@@ -110,6 +112,7 @@ class Feeder extends events.EventEmitter {
         this.state.queue = [];
         this.state.pending = false;
         this.state.outstanding = 0;
+        this.state.queries = 0;
         this.state.interval = null;
         this.emit('change');
     }

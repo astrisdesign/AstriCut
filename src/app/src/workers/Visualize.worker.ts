@@ -216,6 +216,18 @@ const pushFloat32_3 = (
     buffer.length = i + 3;
 };
 
+// Push a point of a connected run. Vertices are drawn in pairs, so an inner point
+// ends one segment and starts the next.
+const pushRunPoint = (
+    buffer: GrowableFloat32Buffer,
+    x: number,
+    y: number,
+    z: number,
+    count: number,
+): void => {
+    for (let n = 0; n < count; n++) pushFloat32_3(buffer, x, y, z);
+};
+
 const pushFloat32_6 = (
     buffer: GrowableFloat32Buffer,
     x1: number,
@@ -800,8 +812,9 @@ self.onmessage = function ({ data }: { data: WorkerData }) {
 
                     for (let i = 0; i < points.length; ++i) {
                         const point = points[i];
-                        pushFloat32_3(vertices, v2.x, point.x, point.y);
-                        pushMotionColor(motion, 1);
+                        const count = i > 0 && i < points.length - 1 ? 2 : 1;
+                        pushRunPoint(vertices, v2.x, point.x, point.y, count);
+                        pushMotionColor(motion, 1, count);
                     }
                 }
             },
@@ -856,10 +869,11 @@ self.onmessage = function ({ data }: { data: WorkerData }) {
                         const pointA = points[i - 1];
                         const pointB = points[i];
                         const z = ((v2.z - v1.z) / pointCount) * i + v1.z;
+                        const count = i > 0 && i < points.length - 1 ? 2 : 1;
 
                         if (plane === 'G17') {
                             // XY-plane
-                            pushFloat32_3(vertices, point.x, point.y, z);
+                            pushRunPoint(vertices, point.x, point.y, z, count);
                             if (shouldIncludeSVG && i > 0) {
                                 SVGVertices.push({
                                     x1: pointA.x * multiplier,
@@ -870,7 +884,7 @@ self.onmessage = function ({ data }: { data: WorkerData }) {
                             }
                         } else if (plane === 'G18') {
                             // ZX-plane
-                            pushFloat32_3(vertices, point.y, z, point.x);
+                            pushRunPoint(vertices, point.y, z, point.x, count);
                             if (shouldIncludeSVG && i > 0) {
                                 SVGVertices.push({
                                     x1: pointA.y * multiplier,
@@ -881,7 +895,7 @@ self.onmessage = function ({ data }: { data: WorkerData }) {
                             }
                         } else if (plane === 'G19') {
                             // YZ-plane
-                            pushFloat32_3(vertices, z, point.x, point.y);
+                            pushRunPoint(vertices, z, point.x, point.y, count);
                             if (shouldIncludeSVG && i > 0) {
                                 if (i > 0) {
                                     SVGVertices.push({
@@ -893,7 +907,7 @@ self.onmessage = function ({ data }: { data: WorkerData }) {
                                 }
                             }
                         }
-                        pushMotionColor(motion, 1);
+                        pushMotionColor(motion, 1, count);
                     }
                 }
             },

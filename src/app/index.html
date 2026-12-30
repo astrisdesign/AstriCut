@@ -137,29 +137,21 @@
           <details data-panel="overrides">
             <summary>Job overrides</summary>
             <div class="row">
-              <label
-                >Feed
-                <select data-override="feedOverride">
-                  <option value="50">50%</option>
-                  <option value="75">75%</option>
-                  <option selected value="100">100%</option>
-                  <option value="110">110%</option>
-                </select></label
-              ><label
-                >Rapid
-                <select data-override="rapidOverride">
-                  <option value="25">25%</option>
-                  <option value="50">50%</option>
-                  <option selected value="100">100%</option>
-                </select></label
-              ><label
-                >Spindle
-                <select data-override="spindleOverride">
-                  <option value="75">75%</option>
-                  <option selected value="100">100%</option>
-                  <option value="110">110%</option>
-                </select></label
-              >
+              <div class="override">
+                <span>Feed</span
+                ><input data-override="feedOverride" value="100%" inputmode="numeric" autocomplete="off" aria-label="Feed override"
+                ><select data-presets="feedOverride" aria-label="Feed override presets"></select>
+              </div>
+              <div class="override">
+                <span>Rapid</span
+                ><input data-override="rapidOverride" value="100%" inputmode="numeric" autocomplete="off" aria-label="Rapid override"
+                ><select data-presets="rapidOverride" aria-label="Rapid override presets"></select>
+              </div>
+              <div class="override">
+                <span>Spindle</span
+                ><input data-override="spindleOverride" value="100%" inputmode="numeric" autocomplete="off" aria-label="Spindle override"
+                ><select data-presets="spindleOverride" aria-label="Spindle override presets"></select>
+              </div>
             </div>
           </details>
         </section>

@@ -28,14 +28,15 @@ export async function setupCase(page, sim, sensor, machineFile) {
             );
         }
     };
-    const measure = async (kind) => {
-        await click('[data-probe="' + kind + '"]');
-    };
     const dialogs = [];
     // Confirm holds the focus, so Enter accepts.
     const accept = async () => {
         dialogs.push(await page.locator('#ask-text').innerText());
         await page.keyboard.press('Enter');
+    };
+    const measure = async (kind) => {
+        await click('[data-probe="' + kind + '"]');
+        await accept();
     };
     const home = async () => {
         await click('#home');
@@ -135,20 +136,49 @@ export async function setupCase(page, sim, sensor, machineFile) {
     }
     await page.keyboard.press('4');
     await click('summary:text("Job overrides")');
-    for (const [name, percent, byte] of [
-        ['feed', '110', 145],
-        ['rapid', '50', 150],
-        ['spindle', '110', 154],
+    const override = (name) => page.locator('[data-override="' + name + 'Override"]');
+    const reports = async (name, percent) => {
+        for (let i = 0; i < 60; i++) {
+            await sim.refresh?.();
+            if (sim.trace.overrides[name] === percent && await override(name).inputValue() === percent + '%') return;
+            await page.waitForTimeout(50);
+        }
+        throw Error(name + ' override expected ' + percent + ', controller ' + sim.trace.overrides[name] + ', shown ' + await override(name).inputValue());
+    };
+    // Typed percentages, rounded into what the controller accepts.
+    for (const [name, typed, percent] of [
+        ['feed', '137', 137], ['feed', '5', 10], ['feed', '900%', 200], ['feed', '62.4', 62],
+        ['spindle', '83', 83], ['spindle', '999', 200], ['rapid', '40', 50], ['rapid', '1', 25],
     ]) {
-        await page
-            .locator('[data-override="' + name + 'Override"]')
-            .selectOption(percent);
-        await page.waitForTimeout(500);
-        assert(sim.trace.realtime.includes(byte), name + ' realtime override');
-        await page
-            .locator('[data-override="' + name + 'Override"]')
-            .selectOption('100');
+        await override(name).fill(typed);
+        await override(name).press('Enter');
+        await reports(name, percent);
     }
+    // Leaving the field applies it, Escape and nonsense do not.
+    await override('feed').fill('90');
+    await override('spindle').click();
+    await reports('feed', 90);
+    for (const [typed, key] of [['150', 'Escape'], ['abc', 'Enter'], ['', 'Enter']]) {
+        await override('feed').fill(typed);
+        await override('feed').press(key);
+        await page.waitForTimeout(400);
+        await reports('feed', 90);
+    }
+    // A second value before the first has been reported still lands exactly.
+    await override('feed').fill('180');
+    await override('feed').press('Enter');
+    await page.waitForTimeout(110);
+    await override('feed').fill('43');
+    await override('feed').press('Enter');
+    await reports('feed', 43);
+    for (const name of ['feed', 'rapid', 'spindle']) {
+        const menu = page.locator('[data-presets="' + name + 'Override"]');
+        await menu.selectOption('25');
+        await reports(name, 25);
+        await menu.selectOption('100');
+        await reports(name, 100);
+    }
+    await shots('overrides');
     await click('summary:text("Job overrides")');
     for (const axes of ['X', 'Y', 'Z', 'XYZ']) {
         await click('[data-zero="' + axes + '"]');
@@ -206,6 +236,15 @@ export async function setupCase(page, sim, sensor, machineFile) {
         assert.match(await page.locator('#progress').innerText(), /^Line (\d+) of \1 · 100%$/);
         await waitText('units', 'G20');
     };
+    // Escape leaves the machine alone.
+    for (const kind of ['measure']) {
+        const sent = sim.trace.lines.filter((line) => line !== '$G').length;
+        await click('[data-probe="' + kind + '"]');
+        assert.match(await page.locator('#ask-text').innerText(), /Z zero does not change/);
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(300);
+        assert.equal(sim.trace.lines.filter((line) => line !== '$G').length, sent);
+    }
     const homesBeforeFiles = sim.trace.lines.filter((line) => line === '$H').length;
     await runInchFile('inch-first.nc');
     sensor.trip = -103.5;
@@ -240,6 +279,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
             'plane kept for trip ' + trip,
         );
         await waitText('units', 'G20');
+        assert.match(dialogs.at(-1), /update Z zero in G54\? Confirm the new tool is fitted/);
         assert(sim.trace.lines.lastIndexOf('G20') > sim.trace.lines.lastIndexOf(writes().at(-1)));
         assert.equal(writes().length, count + 1);
         assert.equal(writes().at(-1), 'G10 L20 P0 Z-102.081');
@@ -251,6 +291,22 @@ export async function setupCase(page, sim, sensor, machineFile) {
         assert.equal(await offset(), '102.000');
         assert.equal(await border(), 'fresh');
     }
+    // The G20 that ends the cycle must not leave jogging waiting for a reply.
+    await page.keyboard.press('j');
+    const jogs = () => sim.trace.lines.filter((line) => line.startsWith('$J=')).length;
+    for (const key of ['PageDown', 'PageUp', 'PageDown', 'PageUp']) {
+        const sent = jogs();
+        await page.keyboard.down(key);
+        await page.waitForTimeout(450);
+        await sim.refresh?.();
+        assert.equal(jogs(), sent + 1, key + ' starts while it is held');
+        await page.keyboard.up(key);
+        await page.waitForTimeout(300);
+    }
+    await page.keyboard.down('PageUp');
+    await waitText('position', 'Z -1.500');
+    await page.keyboard.up('PageUp');
+    await page.keyboard.press('j');
     await retracted();
     await click('[title="Tool offset settings"]');
     await page.locator('#setter-z').fill('-1.5');
@@ -292,7 +348,6 @@ export async function setupCase(page, sim, sensor, machineFile) {
     sensor.trip = -103.0;
     const asked = dialogs.length;
     await measure('update');
-    await accept();
     await waitText('probe-note', 'Work Z updated');
     await settle(() => Math.abs(zero() + 101.75) < 0.001, 'typed baseline');
     assert.equal(dialogs.length, asked + 1);
@@ -312,7 +367,6 @@ export async function setupCase(page, sim, sensor, machineFile) {
     await waitText('position', 'X -4.040');
     const jogged = sim.trace.lines.length;
     await measure('update');
-    await accept();
     // The note still reads "Work Z updated" from the last cycle until this one starts.
     await settle(() => sim.trace.lines.slice(jogged).includes('G53 G0 X-1.5 Y-1.5'), 'traverse');
     await waitText('probe-note', 'Work Z updated');
@@ -334,7 +388,6 @@ export async function setupCase(page, sim, sensor, machineFile) {
     const before = zero();
     sensor.slowTrip = -160;
     await measure('update');
-    await accept();
     await waitText('machine', 'Fault');
     await waitText('job', 'Probe fail');
     await page.waitForTimeout(300);
@@ -357,7 +410,6 @@ export async function setupCase(page, sim, sensor, machineFile) {
     sensor.x = -5;
     const beforeMiss = sim.trace.lines.length;
     await measure('update');
-    await accept();
     await waitText('machine', 'Fault');
     await waitText('job', 'Probe fail');
     assert(sim.trace.lines.slice(beforeMiss).some((line) => line.includes('F800')));

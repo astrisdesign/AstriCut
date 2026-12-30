@@ -728,7 +728,7 @@ class CNCEngine {
                 const duringJob = ['reset', ...overrides, 'gcode:pause', 'gcode:resume', 'jog:cancel'];
                 const active = controller.state?.status?.activeState;
                 const invalidOverride = overrides.includes(cmd) && (!Array.isArray(controller.state.status.ov) ||
-                    !(cmd === 'rapidOverride' ? [25,50,100] : [50,75,100,110]).includes(args[0]));
+                    !(cmd === 'rapidOverride' ? [25,50,100].includes(args[0]) : Number.isInteger(args[0]) && args[0] >= 10 && args[0] <= 200));
                 if (cmd === 'gcode:start' && args[0]?.resumeId) {
                     // The load and start are separate calls. Another client can change the job between them.
                     if (controller.sender.state.context?.resumeId !== args[0].resumeId ||
