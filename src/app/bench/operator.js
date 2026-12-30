@@ -163,7 +163,7 @@ function showPage(name) {
         'Machine controls': ['Work system', '#wcs'],
         Connection: ['Configuration folder', config.dir || '—'],
         Jog: ['Jog mode', '#jog-mode', 'Jog speed', '#jog-speed'],
-        'Job overrides': ['Feed', '[data-override="feedOverride"]'],
+        'Job overrides': ['Feed and spindle', '10% to 200%', 'Rapid', '25%, 50% or 100%'],
         'Controller traffic': ['Traffic log', '#clear'],
     };
     const box = $('setting-values');
@@ -194,7 +194,6 @@ function showControl(name, box, label, target) {
     if (source.tagName === 'SELECT') {
         const select = source.cloneNode(true);
         select.removeAttribute('id');
-        select.removeAttribute('data-override');
         select.value = source.value;
         select.setAttribute('aria-label', label);
         select.onchange = () => {
@@ -528,7 +527,7 @@ function render() {
             : '';
     $('probe-note').textContent =
         note || (probe || pending ? '' : probeBlocker('measure'));
-    for (const el of document.querySelectorAll('[data-override]'))
+    for (const el of document.querySelectorAll('[data-override], [data-presets]'))
         el.disabled =
             !connected || !!fault || !Array.isArray(status.ov) || !!probe;
 
@@ -836,9 +835,7 @@ socket.on('controller:state', (_, state) => {
     if (modal.wcs) $('wcs').value = showMachine ? 'Machine' : modal.wcs;
     if (Array.isArray(status.ov)) {
         for (const [i, key] of ['feed', 'rapid', 'spindle'].entries())
-            document.querySelector(
-                '[data-override="' + key + 'Override"]',
-            ).value = status.ov[i];
+            showOverride(key + 'Override', status.ov[i]);
     }
     checkHomed();
     // A report sent before $H can still read Alarm. A failed homing sends its own ALARM line.
@@ -1647,16 +1644,14 @@ document.querySelectorAll('[data-probe]').forEach(
         (button.onclick = async () => {
             const kind = button.dataset.probe;
             if (probeBlocker(kind)) return;
-            if (
-                kind === 'update' &&
-                !fresh() &&
-                !(await ask(
-                    'The offset was not measured after the last Z zero. Update Tool with ' +
-                        dim(tool.value) +
-                        ' ' + unit() + '?',
-                ))
-            )
-                return;
+            const question = kind === 'update'
+                ? 'Move to the BitSetter and update Z zero in ' + modal.wcs +
+                    '? Confirm the new tool is fitted, the spindle is off and the path is clear.' +
+                    (fresh() ? '' : '\nThe offset was not measured after the last Z zero. It is ' +
+                        dim(tool.value) + ' ' + unit() + '.')
+                : 'Move to the BitSetter and measure this tool? Z zero does not change. ' +
+                    'Confirm the spindle is off and the path is clear.';
+            if (!(await ask(question))) return;
             if (probeBlocker(kind)) return;
             const { x, y, z } = setter();
             // A low saved height must not drive a longer tool into the setter.
@@ -1709,12 +1704,55 @@ $('offset').onkeydown = (e) => {
         $('offset').blur();
     }
 };
-document.querySelectorAll('[data-override]').forEach(
-    (el) =>
-        (el.onchange = () => {
-            if (!el.disabled) cmd(el.dataset.override, Number(el.value));
-        }),
-);
+// Overrides. Grbl takes 10 to 200% for feed and spindle, and three values for rapid.
+const PRESETS = {
+    feedOverride: [10, 25, 50, 75, 100, 125, 150, 175, 200],
+    rapidOverride: [25, 50, 100],
+    spindleOverride: [10, 25, 50, 75, 100, 125, 150, 175, 200],
+};
+// What was asked for, shown until the controller has had time to report it.
+const overrideAsked = {};
+function showOverride(name, percent) {
+    const field = document.querySelector('[data-override="' + name + '"]');
+    const asked = overrideAsked[name];
+    if (asked && (asked.percent === percent || Date.now() > asked.until)) delete overrideAsked[name];
+    if (document.activeElement !== field) field.value = (overrideAsked[name]?.percent ?? percent) + '%';
+}
+function setOverride(name, value) {
+    const percent = name === 'rapidOverride'
+        ? PRESETS[name].reduce((a, b) => (Math.abs(b - value) < Math.abs(a - value) ? b : a))
+        : Math.round(Math.max(10, Math.min(200, value)));
+    overrideAsked[name] = { percent, until: Date.now() + 2000 };
+    cmd(name, percent);
+    showOverride(name);
+}
+for (const [name, presets] of Object.entries(PRESETS)) {
+    const field = document.querySelector('[data-override="' + name + '"]');
+    const menu = document.querySelector('[data-presets="' + name + '"]');
+    let shown = '';
+    field.onfocus = () => {
+        shown = field.value;
+        field.select();
+    };
+    field.onkeydown = (e) => {
+        if (e.key === 'Escape') field.value = shown;
+        if (e.key === 'Enter' || e.key === 'Escape') field.blur();
+    };
+    field.onblur = () => {
+        const text = field.value.trim().replace(/\s*%$/, '');
+        const old = Number.parseInt(shown, 10);
+        if (!field.disabled && NUMBER.test(text) && Number(text) !== old) setOverride(name, Number(text));
+        else field.value = shown;
+    };
+    menu.replaceChildren(...presets.map((n) => new Option(n + '%', n)));
+    // Nothing selected, so choosing any preset counts as a change.
+    menu.selectedIndex = -1;
+    menu.onchange = () => {
+        if (!menu.disabled) setOverride(name, Number(menu.value));
+        menu.selectedIndex = -1;
+        menu.blur();
+    };
+}
 socket.on('command:refused', (verb, reason) => {
     if (verb === 'gcode:load') loadingJob = null;
     if (probe || pending || homing) invalidateSetup('Command refused');

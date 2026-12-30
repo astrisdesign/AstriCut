@@ -220,11 +220,8 @@ class GrblController {
 
 	feederCB = null;
 
-	FOQueue = []; // feedrate override queue
-	runningFOQ = false;
-
-	SOQueue = []; // spindle override queue
-	runningSOQ = false;
+	// Feed and spindle overrides on their way to a target
+	overrides = {};
 
 	// Sender
 	sender = null;
@@ -481,6 +478,7 @@ class GrblController {
 				source: WRITE_SOURCE_FEEDER,
 			});
 
+			if (/^\$G$/i.test(line)) this.feeder.state.queries++;
 			this.connection.write(line + "\n", {
 				...context,
 				source: WRITE_SOURCE_FEEDER,
@@ -862,6 +860,13 @@ class GrblController {
 					this.forceOK = false;
 					this.runner.forceOK();
 				}
+				// This reply may belong to a $G from the feeder. The count evens out
+				// whichever of the two is answered first.
+				if (this.feeder.state.queries > 0) {
+					this.feeder.state.queries--;
+					this.feeder.ack();
+					this.feeder.next();
+				}
 				return;
 			}
 
@@ -1084,6 +1089,7 @@ class GrblController {
 		this.runner.on("startup", (res) => {
 			this.failActiveJob("Controller reset");
 			this.clearSpindlePause();
+			this.clearOverrides();
 			this.emit("serialport:read", res.raw);
 
 			// The startup message always prints upon startup, after a reset, or at program end.
@@ -1470,6 +1476,7 @@ class GrblController {
 	}
 
 	destroy() {
+		this.clearOverrides();
 		clearInterval(this.stopTimer);
 		clearTimeout(this.spindleTimer);
 		clearTimeout(this.jogTimer);
@@ -1724,41 +1731,40 @@ class GrblController {
 		}
 	}
 
-	consumeFOQ() {
-		if (!this.runningFOQ) {
-			this.runningFOQ = true;
-			let index = 0;
-			while (this.FOQueue.length > 0) {
-				const command = this.FOQueue.shift();
-				setTimeout(
-					() => {
-						this.connection.writeImmediate(command);
-					},
-					25 * (index + 1),
-				);
-				index++;
+	// Grbl only takes feed and spindle overrides as steps, so walk to the target.
+	// Status reports lag, so within a second of a step count from what was sent.
+	setOverride(type, value) {
+		const target = Math.max(10, Math.min(200, Math.round(value)));
+		const reported = Number(this.state.status?.ov?.[type === "feed" ? 0 : 2]) || 100;
+		const last = this.overrides[type];
+		clearInterval(last?.timer);
+		const walk = Date.now() - last?.at < 1000 ? { current: last.current, at: last.at } : { current: reported };
+		this.overrides[type] = walk;
+		const step = () => {
+			const diff = target - walk.current;
+			if (diff === 0 || this.isClose()) {
+				clearInterval(walk.timer);
+				return;
 			}
-			this.runningFOQ = false;
-		}
+			if (target === 100) {
+				this.connection.writeImmediate(type === "feed" ? "\x90" : "\x99");
+				walk.current = 100;
+			} else {
+				this.connection.writeImmediate(calcOverrides(diff, type)[0]);
+				walk.current += Math.sign(diff) * (Math.abs(diff) >= 10 ? 10 : 1);
+			}
+			walk.at = Date.now();
+		};
+		walk.timer = setInterval(step, 25);
+		return target;
 	}
 
-	consumeSOQ() {
-		if (!this.runningSOQ) {
-			this.runningSOQ = true;
-			let index = 0;
-			while (this.SOQueue.length > 0) {
-				const command = this.SOQueue.shift();
-				setTimeout(
-					() => {
-						this.connection.writeImmediate(command);
-					},
-					25 * (index + 1),
-				);
-				index++;
-			}
-			this.runningSOQ = false;
-		}
+	// A reset puts every override back to 100%.
+	clearOverrides() {
+		Object.values(this.overrides).forEach(({ timer }) => clearInterval(timer));
+		this.overrides = {};
 	}
+
 
 	// eslint-disable-next-line max-lines-per-function
 	command(cmd, ...args) {
@@ -2158,40 +2164,11 @@ class GrblController {
 			// Feed Overrides
 			// @param {number} value The amount of percentage increase or decrease.
 			feedOverride: () => {
-				const [value] = args;
-				const [feedOV] = this.state.status.ov;
-
-				let diff = value - feedOV;
-
-				if (value === 100) {
-					this.FOQueue.push(String.fromCharCode(0x90));
-				} else {
-					this.FOQueue.push(...calcOverrides(diff, "feed"));
-				}
-				this.consumeFOQ();
-
-				this.sender.setOvF(value);
+				this.sender.setOvF(this.setOverride("feed", args[0]));
 			},
 			// Spindle Speed Overrides
-			// @param {number} value The amount of percentage increase or decrease.
 			spindleOverride: () => {
-				const [value] = args;
-				const [, , spindleOV] = this.state.status.ov;
-
-				let diff = value - spindleOV;
-				//Limits for keyboard/gamepad shortcuts
-				if (value < 10) {
-					diff = 10 - spindleOV;
-				} else if (value > 230) {
-					diff = 230 - spindleOV;
-				}
-
-				if (value === 100) {
-					this.SOQueue.push(String.fromCharCode(0x99));
-				} else {
-					this.SOQueue.push(...calcOverrides(diff, "spindle"));
-				}
-				this.consumeSOQ();
+				this.setOverride("spindle", args[0]);
 			},
 			// Rapid Overrides
 			// @param {number} value A percentage value of 25, 50, or 100. A value of zero will reset to 100%.

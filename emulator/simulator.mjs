@@ -46,7 +46,7 @@ export async function simulator({
     });
     const trace = {
         bytes: [], lines: [], realtime: [], acked: [], states: [],
-        maxBytes: 0, lastMoveAck: 0, idleAfterMotion: 0, offsets: [],
+        maxBytes: 0, lastMoveAck: 0, idleAfterMotion: 0, offsets: [], overrides: {},
     };
     if (record) {
         const offsets = () => (trace.offsets = Object.values(sim.machine.wcs).map(axes));
@@ -65,6 +65,8 @@ export async function simulator({
         sim.on('tx', (line) => {
             const state = /^<([^|>]+)/.exec(line)?.[1];
             if (!state) return;
+            const ov = /\|Ov:(\d+),(\d+),(\d+)/.exec(line);
+            if (ov) trace.overrides = { feed: +ov[1], rapid: +ov[2], spindle: +ov[3] };
             if (state === 'Idle' && trace.states.at(-1) === 'Run') trace.idleAfterMotion = Date.now();
             trace.states.push(state);
         });
