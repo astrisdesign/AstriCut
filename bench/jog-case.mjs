@@ -535,9 +535,15 @@ export async function spindleCase(page, sim) {
     await until(() => wrote('S12000 M3') === 2, 'started again');
     await page.keyboard.press('Space');
     await until(() => wrote('M5') === 2, 'Space at once stops the spindle');
+    // A report from before M5 can still turn the button On for a moment, and a click then sends M5 again.
+    // Wait for two reports from after it.
+    await until(() => sim.trace.acked.filter((l) => l === 'M5').length === 2, 'M5 accepted');
+    const reports = sim.trace.states.length;
+    await until(() => sim.trace.states.length >= reports + 2, 'reports after M5');
     await spindle('Off');
     await settled();
     await toggle.click();
+    await until(() => wrote('S12000 M3') === 3, 'button starts the spindle');
     await spindle('On');
     const offs = wrote('M5');
     await rpm.fill('15000');
