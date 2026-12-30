@@ -3,6 +3,9 @@ module.exports = {
     productName: 'AstriCut',
     electronVersion: '38.8.6',
     asar: false,
+    // Ship the Node-API binaries the packages include. electron-builder does not recognize
+    // serialport's file name and would compile it, which needs Python and Visual Studio.
+    npmRebuild: false,
     extraMetadata: { main: 'window.cjs' },
     directories: { output: 'desktop-dist' },
     files: [
