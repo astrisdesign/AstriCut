@@ -32,7 +32,7 @@ export function viewer(canvas) {
         Right: [-Math.PI / 2, 0],
     };
     let vertices,
-        colors,
+        rapids, cuts,
         frames,
         gridUnit = 1,
         doneLines = 0,
@@ -52,12 +52,21 @@ export function viewer(canvas) {
         dx = dy = 0;
         paint();
     }
+    let frame;
+    function schedulePaint() {
+        frame ??= requestAnimationFrame(paint);
+    }
     function paint() {
+        cancelAnimationFrame(frame);
+        frame = undefined;
         const w = canvas.clientWidth,
             h = canvas.clientHeight;
         const dpi = window.devicePixelRatio || 1;
-        canvas.width = Math.round(w * dpi);
-        canvas.height = Math.round(h * dpi);
+        const width = Math.round(w * dpi), height = Math.round(h * dpi);
+        if (canvas.width !== width) canvas.width = width;
+        if (canvas.height !== height) canvas.height = height;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, width, height);
         ctx.scale(dpi, dpi);
         if (!vertices) return;
         const s = (Math.min(w, h) * 0.41 * scale) / radius;
@@ -106,9 +115,10 @@ export function viewer(canvas) {
             // Short pieces are stroked separately: one very long path is slow to draw.
             let last = -1, x = 0, y = 0, skipped = null, points = 0;
             const end = () => { if (skipped) ctx.lineTo(...skipped); skipped = null; };
-            for (let i = 0; i < vertices.length; i += 6) {
-                if (colors[(i / 3) * 4 + 3] < 0.9 !== rapid) continue;
-                if (!rapid && i < done !== cut) continue;
+            const segments = rapid ? rapids : cuts;
+            for (const i of segments) {
+                if (cut && i >= done) break;
+                if (!rapid && !cut && i < done) continue;
                 const joined = last === i - 3 && vertices[i] === vertices[last] &&
                     vertices[i + 1] === vertices[last + 1] && vertices[i + 2] === vertices[last + 2];
                 if (!joined || points > 500) {
@@ -169,7 +179,7 @@ export function viewer(canvas) {
             yaw += x * 0.008;
             pitch = Math.max(-1.57, Math.min(1.57, pitch + y * 0.008));
         }
-        paint();
+        schedulePaint();
     };
     canvas.onlostpointercapture = () => {
         drag = null;
@@ -182,7 +192,7 @@ export function viewer(canvas) {
                 0.05,
                 Math.min(100, scale * Math.exp(-e.deltaY * 0.001)),
             );
-            paint();
+            schedulePaint();
         },
         { passive: false },
     );
@@ -214,13 +224,16 @@ export function viewer(canvas) {
             }, Math.max(100, 4 * (performance.now() - begun)))));
         },
         clear() {
-            vertices = null;
+            vertices = rapids = cuts = frames = null;
             doneLines = 0;
             paint();
         },
         load(v, c, f) {
             vertices = v;
-            colors = c;
+            rapids = [];
+            cuts = [];
+            for (let i = 0; i < v.length; i += 6)
+                (c[(i / 3) * 4 + 3] < 0.9 ? rapids : cuts).push(i);
             frames = f;
             const low = [Infinity, Infinity, Infinity],
                 high = low.map(() => -Infinity);

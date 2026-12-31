@@ -164,9 +164,10 @@ try {
                             window.firstFinished = Date.now();
                     }).observe(job, { childList: true, subtree: true });
                 });
+                // setInputFiles bypasses disabled controls. Wait for startup restore to finish.
                 for (const f of ['metric', 'inch']) {
                     await page
-                        .locator('#file')
+                        .locator('#file:enabled')
                         .setInputFiles('fixtures/' + f + '.nc');
                     await until(
                         async () =>
