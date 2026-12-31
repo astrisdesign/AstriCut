@@ -67,6 +67,7 @@ Grbl 1.1 behaviour:
 - `M6` reaching the controller returns `error:20`; the sender must intercept it. `T` words are stored only. The physical bit changes only through the `bit` control or `--tools`.
 - Unsupported G/M codes and words return `error:20` and are logged as `UNSUPPORTED`. `%` returns `error:1`. Units (`G20`/`G21`) persist across programs as in Grbl, until a reset.
 - Every axis is limited to its maximum rate (`$110`-`$112`).
+- **Arcs** (`G2`/`G3` with `IJK` or `R`, in `G17`-`G19`, helical or full circle) run as chords within `$12` of the arc, one planner block each, as in Grbl's `mc_arc`. The `ok` comes when the last chord is in the planner. Bad arcs get Grbl's `error:26`, `27`, `33`, `34` and `35`. Checked against Grbl's source, not compared with the machine. One simplification: if a chord hits an axis limit, the whole arc slows down.
 - The spindle stop override (`0x9E`) turns the spindle off and on in `Hold:0`. Turning it on again sends `[MSG:Restoring spindle]` (3 of 3 on the machine, 2026-12-29).
 
-Not simulated: arcs (straight line to endpoint), acceleration at the start of a move or between moves, real homing time (2 to 39 s on the machine, depending on the distance), spindle spin-up, limit switches, door, EEPROM persistence across restarts. After an injected `ALARM:1` lines wait for a reset, as in Grbl, but status reports continue.
+Not simulated: arc errors in check mode, acceleration at the start of a move or between moves, real homing time (2 to 39 s on the machine, depending on the distance), spindle spin-up, limit switches, door, EEPROM persistence across restarts. After an injected `ALARM:1` lines wait for a reset, as in Grbl, but status reports continue.
