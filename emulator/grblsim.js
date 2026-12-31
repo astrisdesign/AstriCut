@@ -95,12 +95,12 @@ function createSim(options = {}) {
   let m;
   function powerOn() {
     m = {
-      state: S(22) === 1 && o.locked ? 'Alarm' : 'Idle', homed: false, pos: zero(),
+      state: S(22) === 1 && o.locked ? 'Alarm' : 'Idle', homed: false, pos: zero(), at: zero(),
       wcs: { 54: zero(), 55: zero(), 56: zero(), 57: zero(), 58: zero(), 59: zero() },
       g28: zero(), g30: zero(), g92: zero(), tlo: 0, prb: { ...zero(), ok: 0 },
       modal: { motion: 'G0', wcs: 54, plane: 'G17', units: 'G21', dist: 'G90', feedMode: 'G94', spindle: 'M5', coolant: 'M9' },
       feed: 0, sp: 0, tool: 0, bit: 0, check: false, sync: false, arcWait: false, pressed: false, holdPin: false,
-      ov: { feed: 100, rapid: 100, spindle: 100 }, queue: [], cur: null, brake: null, spStop: false, homeQuery: false, rptCount: 0, lastWco: '', lastOv: '',
+      ov: { feed: 100, rapid: 100, spindle: 100 }, queue: [], cur: null, brake: null, v: 0, exit2: 0, replan: true, spStop: false, homeQuery: false, wcoIn: 0, ovIn: 0, lastWco: '', lastOv: '',
     };
   }
   powerOn();
@@ -122,7 +122,7 @@ function createSim(options = {}) {
   function send(line) {
     if (off) return;
     log('tx', line); ev.emit('tx', line);
-    if (line === 'ok') ev.emit('ack', handled);
+    if (line === 'ok') { ev.emit('ack', handled); acked ||= performance.now(); }
     const s = sock;
     if (!s) return;
     if (!o.split) { s.write(line + '\r\n'); return; }
@@ -133,168 +133,223 @@ function createSim(options = {}) {
     });
   }
   function statusReport() {
-    m.rptCount++;
     updateSwitch();
     const st = m.state === 'Hold' ? (m.brake ? 'Hold:1' : 'Hold:0') : m.state === 'Door' ? 'Door:0' : m.state;
     let s = `<${st}`;
     const p = m.pos, w = wco();
     if (S(10) & 1) s += `|MPos:${r3(p.x)},${r3(p.y)},${r3(p.z)}`;
     else s += `|WPos:${r3(p.x - w.x)},${r3(p.y - w.y)},${r3(p.z - w.z)}`;
-    if (S(10) & 2) s += `|Bf:${Math.max(0, PLANNER - queued() - (m.cur ? 1 : 0))},${Math.max(0, RX_BUF - pendingBytes())}`;
+    if (S(10) & 2) s += `|Bf:${Math.max(0, PLANNER - planned())},${Math.max(0, RX_BUF - pendingBytes() + parsing())}`;
     if (m.cur?.number) s += '|Ln:' + m.cur.number;
-    const rate = m.brake ? Math.round(m.cur.rate * (1 - m.brake.t / m.brake.dur))
-      : m.cur && m.cur.kind !== 'dwell' && m.state !== 'Hold' ? Math.round(m.cur.rate) : 0;
+    const rate = m.cur?.home ? 0 : Math.round(m.v * 60);
     const rpm = m.modal.spindle === 'M5' || m.spStop ? 0 : Math.min(S(30), Math.round(m.sp * m.ov.spindle / 100));
     s += `|FS:${rate},${rpm}`;
     if (m.pressed || m.holdPin) s += `|Pn:${m.pressed ? 'P' : ''}${m.holdPin ? 'H' : ''}`;
     const wcoS = `${r3(w.x)},${r3(w.y)},${r3(w.z)}`;
     const ovS = `${m.ov.feed},${m.ov.rapid},${m.ov.spindle}`;
-    if (wcoS !== m.lastWco || m.rptCount % 10 === 0) { s += `|WCO:${wcoS}`; m.lastWco = wcoS; }
-    else if (ovS !== m.lastOv || m.rptCount % 10 === 1) {
-      s += `|Ov:${ovS}`; m.lastOv = ovS;
+    // Grbl's counters: WCO every 30 reports in motion and 10 at rest, Ov every 20 and 10. A change shows at once.
+    const active = !['Idle', 'Alarm', 'Check', 'Sleep'].includes(m.state);
+    if (wcoS !== m.lastWco) { m.lastWco = wcoS; m.wcoIn = 0; }
+    if (ovS !== m.lastOv) { m.lastOv = ovS; m.ovIn = 0; }
+    if (m.wcoIn > 0) m.wcoIn--;
+    else { m.wcoIn = active ? 29 : 9; if (!m.ovIn) m.ovIn = 1; s += `|WCO:${wcoS}`; }
+    if (m.ovIn > 0) m.ovIn--;
+    else {
+      m.ovIn = active ? 19 : 9;
+      s += `|Ov:${ovS}`;
       if (rpm) s += m.modal.spindle === 'M4' ? '|A:C' : '|A:S';
     }
     send(s + '>');
   }
   function alarm(code, why) {
     note(`ALARM:${code} (${why})`);
-    m.queue = []; m.cur = null; m.brake = null; m.state = 'Alarm'; m.sync = m.arcWait = false;
+    m.queue = []; m.cur = null; m.brake = null; m.v = 0; m.at = { ...m.pos }; m.state = 'Alarm'; m.sync = m.arcWait = false;
     if (code === 1 || code === 2 || code === 3) m.homed = false;
     m.halted = code === 1; // after a hard limit Grbl runs no line until a reset
     send(`ALARM:${code}`);
   }
 
-  // ---------- motion engine ----------
+  // ---------- motion engine: Grbl's planner (planner.c) ----------
   const TICK = 20;
-  function maxRapid(d) {
-    let t = 0;
-    for (const a of AX) if (d[a]) t = Math.max(t, Math.abs(d[a]) / (S({ x: 110, y: 111, z: 112 }[a]) / 60));
-    return t;
-  }
+  const INDEX = { x: 0, y: 1, z: 2 };
+  const stepped = (v, a) => Math.round(v * S(100 + INDEX[a])) / S(100 + INDEX[a]);
+  const moving = () => !!m.cur?.u;
   const busy = () => !!m.cur || m.queue.length > 0;
-  // Planner blocks: Grbl plans an arc as one block per chord. `queued` leaves out the block in motion.
-  const blocks = (seg) => (seg.path ? seg.path.length - seg.i : 1);
-  const queued = () => m.queue.reduce((n, seg) => n + blocks(seg), m.cur ? blocks(m.cur) - 1 : 0);
-  // Put the machine at fraction k of a move: along the chords of an arc, or straight.
-  function moveTo(c, k) {
-    let { from, to } = c;
-    if (c.path) {
-      const s = k * c.path.at(-1).s;
-      while (c.i < c.path.length - 1 && c.path[c.i].s < s) c.i++;
-      to = c.path[c.i]; from = c.i ? c.path[c.i - 1] : { ...c.from, s: 0 };
-      k = to.s > from.s ? (s - from.s) / (to.s - from.s) : 1;
+  // Blocks in the planner, with the one in motion. A dwell or a homing cycle is not one, and runs alone.
+  const planned = () => (moving() ? 1 : 0) + (m.queue[0]?.u ? m.queue.length : 0);
+  const nominal = (b) => (b.kind === 'rapid' ? b.max * m.ov.rapid / 100 : Math.min(b.feed / 60 * (b.jog || b.probe ? 1 : m.ov.feed / 100), b.max));
+  // Put the machine `s` mm along a block, on whole steps.
+  function place(b) { for (const a of AX) m.pos[a] = stepped(b.from[a] + b.u[a] * b.s, a); }
+  // Queue a straight move from the last programmed position. The machine moves in whole steps; the parser keeps the exact target.
+  function enqueue(b) {
+    if (b.to) {
+      const goal = b.to;
+      b.from = m.queue.at(-1)?.to ?? m.cur?.to ?? { ...m.pos };
+      b.to = {};
+      for (const a of AX) b.to[a] = stepped(goal[a], a);
+      m.at = { ...goal };
+      const d = AX.map((a) => b.to[a] - b.from[a]);
+      b.len = Math.hypot(...d); b.s = 0;
+      if (!b.len) { if (b.probe) probeEnd(b, false); return; }
+      const limit = (n, u) => Math.min(...u.map((v, i) => (v ? S(n + i) / Math.abs(v) : Infinity)));
+      const u = d.map((v) => v / b.len);
+      b.u = { x: u[0], y: u[1], z: u[2] };
+      b.a = limit(120, u); b.max = limit(110, u) / 60;
+      // Corner speed from the junction deviation $11. From rest it is zero.
+      const before = m.queue.at(-1) ?? m.cur;
+      b.corner2 = 0;
+      if (before?.u) {
+        const w = AX.map((a) => before.u[a]), cos = -w.reduce((n, v, i) => n + v * u[i], 0);
+        if (cos < -0.999999) b.corner2 = Infinity;
+        else if (cos <= 0.999999) {
+          const turn = u.map((v, i) => v - w[i]), size = Math.hypot(...turn), half = Math.sqrt(0.5 * (1 - cos));
+          b.corner2 = limit(120, turn.map((v) => v / size)) * S(11) * half / (1 - half);
+        }
+      }
+      m.replan = true;
     }
-    for (const a of AX) m.pos[a] = from[a] + (to[a] - from[a]) * k;
+    m.queue.push(b);
+    if (!['Hold', 'Alarm', 'Sleep', 'Door'].includes(m.state)) startNext();
   }
-  function enqueue(seg) { m.queue.push(seg); if (!['Hold', 'Alarm', 'Sleep', 'Door'].includes(m.state)) startNext(); }
   function startNext() {
     if (m.cur || !m.queue.length) return;
-    const seg = m.queue.shift();
-    if (seg.kind === 'action') { seg.fn(); return startNext(); }
-    seg.from = { ...m.pos };
-    if (seg.kind === 'dwell') { seg.dur = seg.secs; seg.rate = 0; }
-    else {
-      const d = { x: seg.to.x - m.pos.x, y: seg.to.y - m.pos.y, z: seg.to.z - m.pos.z };
-      const dist = seg.path ? seg.path.at(-1).s : Math.hypot(d.x, d.y, d.z);
-      if (seg.kind === 'rapid') { seg.dur = maxRapid(d) / (m.ov.rapid / 100); seg.rate = seg.dur ? dist / seg.dur * 60 : 0; }
-      else {
-        // Grbl limits every axis to its maximum rate ($110-$112), whatever F asks for.
-        const f = Math.min(seg.feed * (seg.jog || seg.probe ? 1 : m.ov.feed / 100), seg.home || !dist ? Infinity : seg.path ? seg.maxFeed : dist / maxRapid(d) * 60);
-        seg.rate = f; seg.dur = f > 0 ? dist / (f / 60) : 0;
-      }
-    }
-    seg.t = 0;
-    m.cur = seg;
+    const b = m.cur = m.queue.shift();
+    m.replan = true;
+    if (b.u) b.rate = Math.round(nominal(b) * 60);
+    else { b.t = 0; b.start = { ...m.pos }; }
     if (m.state === 'Hold') return;
-    if (seg.to && !seg.jog) m.probed = false;
-    m.state = seg.jog && !seg.asRun ? 'Jog' : seg.home ? 'Home' : 'Run';
+    if (b.u && !b.jog) m.probed = false;
+    // Measured: a dwell reports Idle.
+    m.state = b.jog && !b.asRun ? 'Jog' : b.home ? 'Home' : b.u ? 'Run' : 'Idle';
   }
-  const speedOf = (c) => (c.kind === 'dwell' ? 1 : c.jog ? o.jogSpeed ?? o.speed : o.speed);
-  // Slow the current move down at $120-$122, then call `after`. Feed hold and jog cancel.
+  // The square of the speed at which the current block must end, so that the machine can stop at the end of the planner.
+  function exitSpeed() {
+    let v2 = 0;
+    for (let i = Math.min(m.queue.length, PLANNER - 1) - 1; i >= 0; i--) {
+      const b = m.queue[i], before = i ? m.queue[i - 1] : m.cur;
+      v2 = Math.min(b.corner2, nominal(b) ** 2, nominal(before) ** 2, v2 + 2 * b.a * b.len);
+    }
+    return v2;
+  }
+  const speedOf = (b) => (b.kind === 'dwell' ? 1 : b.jog ? o.jogSpeed ?? o.speed : o.speed);
+  // Measured: Grbl has about 35 ms of motion prepared, which it finishes before it slows down.
+  const PREPARED = 0.035;
+  // Slow down at $120-$122, then call `after`. Feed hold and jog cancel.
   function brake(after) {
-    const c = m.cur;
     if (m.brake) return;
-    if (!c || c.kind === 'dwell' || c.probe || !(c.dur > 0)) { after(); return; }
-    const d = AX.map((a) => Math.abs(c.to[a] - c.from[a])), dist = c.path ? c.path.at(-1).s : Math.hypot(...d), v = c.rate / 60;
-    const accel = c.path ? Math.min(S(120), S(121), S(122)) : Math.min(...d.map((x, i) => (x ? S(120 + i) * dist / x : Infinity)));
-    const k0 = Math.min(1, c.t / c.dur), stop = Math.min(v * v / (2 * accel), (1 - k0) * dist);
-    if (!(stop > 0)) { after(); return; }
-    m.brake = { k0, k1: k0 + stop / dist, t: 0, dur: 2 * stop / v, after };
+    if (!moving() || m.cur.probe || !m.v) { m.v = 0; after(); return; }
+    m.brake = { after, wait: PREPARED };
   }
-  function brakeTick() {
-    const b = m.brake, c = m.cur;
-    b.t = Math.min(b.dur, b.t + dt * speedOf(c));
-    const u = b.t / b.dur, k = b.k0 + (b.k1 - b.k0) * (2 * u - u * u);
-    moveTo(c, k);
-    c.t = k * c.dur;
-    updateSwitch();
-    if (u >= 1) { m.brake = null; b.after(); }
+  function braked() { const { after } = m.brake; m.brake = null; m.v = 0; m.replan = true; after(); }
+  function finish(b) {
+    if (b.u) { b.s = b.len; place(b); updateSwitch(); }
+    m.cur = null;
+    if (b.probe) probeEnd(b, !!b.decel);
+    if (b.done) b.done();
+    if (m.cur || m.state === 'Alarm') return;
+    if (m.state !== 'Hold') startNext();
+    else if (m.brake && m.queue.length) { m.cur = m.queue.shift(); m.cur.rate = Math.round(nominal(m.cur) * 60); }
+    if (!m.cur) { m.v = 0; if (m.brake) braked(); }
+  }
+  // Run the machine for up to h seconds, at most to the end of the block. Returns the time used.
+  function advance(h) {
+    const b = m.cur;
+    if (!b.u) {
+      const used = Math.min(h, b.secs - b.t);
+      b.t += used;
+      if (b.goal) for (const a of AX) m.pos[a] = b.start[a] + (b.goal[a] - b.start[a]) * (b.secs ? b.t / b.secs : 1);
+      if (b.t >= b.secs - 1e-9) finish(b);
+      return used;
+    }
+    const v = m.v, left = b.len - b.s;
+    let w;
+    if (m.brake?.wait > 0) h = Math.min(h, m.brake.wait);
+    const slowing = m.brake && !(m.brake.wait > 0);
+    if (slowing) { h = Math.min(h, v / b.a); w = Math.max(0, v - b.a * h); }
+    else {
+      if (m.replan) { m.exit2 = b.probe ? 0 : exitSpeed(); m.replan = false; }
+      const n = nominal(b);
+      w = v <= n ? Math.min(v + b.a * h, n) : Math.max(v - b.a * h, n);
+      w = Math.min(w, Math.max(b.a * h / 2, Math.sqrt(m.exit2 + 2 * b.a * Math.max(0, left - v * h))));
+    }
+    const ds = (v + w) / 2 * h;
+    if (ds >= left) {
+      const part = left / ds;
+      if (m.brake) m.brake.wait -= h * part;
+      m.v = v + (w - v) * part;
+      if (!slowing) m.v = Math.min(m.v, Math.sqrt(m.exit2));
+      finish(b);
+      return h * part;
+    }
+    b.s += ds; m.v = w;
+    if (m.brake) m.brake.wait -= h;
+    place(b);
+    if (b.probe && !b.decel) probeCheck(b);
+    if (slowing && !(w > 1e-9)) braked();
+    return h;
   }
   function cancelJog() {
-    brake(() => { m.queue = m.queue.filter((s) => !s.jog); m.cur = null; m.state = 'Idle'; note('jog cancelled'); });
+    brake(() => { m.queue = m.queue.filter((b) => !b.jog); m.cur = null; m.at = { ...m.pos }; m.state = 'Idle'; note('jog cancelled'); });
   }
   function settle() { if (!m.cur && !m.queue.length && ['Run', 'Jog', 'Home'].includes(m.state)) m.state = m.check ? 'Check' : 'Idle'; }
-  // Windows fires a 20 ms timer about every 32 ms, so moves advance by the time that really passed.
-  let ticked = performance.now(), dt = 0;
+  // Timers are coarse (about 16-32 ms on Windows), so every call catches up with the time that passed. A sender answers
+  // an ok within a few milliseconds: the machine's clock waits for that, then catches up, so short moves do not run dry.
+  let clock = performance.now(), owed = 0, working = false, acked = 0, contactZ;
+  const machineTime = () => clock / 1000 - owed;
   function tick() {
+    if (working) return;
     const now = performance.now();
-    dt = Math.min(0.1, (now - ticked) / 1000); ticked = now;
-    if (m.brake) { brakeTick(); processPending(); return; }
-    if (['Hold', 'Alarm', 'Sleep', 'Door'].includes(m.state)) { processPending(); return; }
-    startNext();
-    const c = m.cur;
-    if (c) {
-      c.t += dt * speedOf(c);
-      const k = c.dur > 0 ? Math.min(1, c.t / c.dur) : 1;
-      if (c.kind !== 'dwell') moveTo(c, k);
-      let tripped = false;
-      if (c.probe && !c.decel) tripped = probeCheck(c);
-      else updateSwitch();
-      if (m.cur === c && !tripped && k >= 1) {
-        m.cur = null;
-        if (c.probe) probeEnd(c, !!c.decel);
-        if (c.done) c.done();
-        startNext();
+    owed = Math.min(0.25, owed + (now - clock) / 1000); clock = now;
+    working = true; contactZ = undefined;
+    try {
+      for (;;) {
+        processPending();
+        if (!m.cur || (['Hold', 'Alarm', 'Sleep', 'Door'].includes(m.state) && !m.brake)) { owed = 0; break; }
+        if (owed < 1e-7) break;
+        if (acked && !m.sync && performance.now() - acked < (pending.length ? 2 : 4) && (!pending.length || owed < 0.1)) {
+          break; // the next line or the next timer goes on from here
+        }
+        acked = 0;
+        const speed = speedOf(m.cur);
+        owed -= advance(Math.min(owed * speed, 0.001 * Math.max(1, speed / 20))) / speed;
+        settle();
       }
-    }
-    settle();
-    processPending();
+      settle();
+      updateSwitch();
+    } finally { working = false; }
   }
   const timer = setInterval(tick, TICK);
   timer.unref();
 
   // ---------- probe ----------
-  function probeCheck(c) {
-    const toward = c.probe === 'G38.2' || c.probe === 'G38.3';
-    const t = tripZ();
-    // Trip point along this segment (Z-only probes; X/Y follow linearly).
-    const tripped = toward ? m.pos.z <= t + 1e-9 : (m.pos.z > t + (overSensor() ? o.release : 0) + 1e-9 && !o.stuck);
-    if (!tripped) { updateSwitch(); return false; }
-    const dz = c.to.z - c.from.z;
-    const zTrip = toward ? t : t + (overSensor() ? o.release : 0);
-    const k = dz ? (zTrip - c.from.z) / dz : 0;
+  function probeCheck(b) {
+    const toward = b.probe === 'G38.2' || b.probe === 'G38.3';
+    // The sensor is read once in each tick: it may come from a file.
+    contactZ ??= tripZ() + (toward || !overSensor() ? 0 : o.release);
+    const zTrip = contactZ;
+    const z = b.from.z + b.u.z * b.s;
+    if (toward ? z > zTrip + 1e-9 : z <= zTrip + 1e-9 || o.stuck) return;
+    // The trip point on the way (the machine may have passed it by one step of the calculation).
+    const dz = b.u.z, s = dz ? Math.min(b.s, Math.max(0, (zTrip - b.from.z) / dz)) : b.s;
     const latch = {};
-    for (const a of AX) latch[a] = c.from[a] + (c.to[a] - c.from[a]) * k;
+    for (const a of AX) latch[a] = b.from[a] + b.u[a] * s;
     m.pressed = toward;
     // Decelerate past the trip: the latched [PRB] differs from where the machine stops.
-    const ot = overtravelAt(o.overtravel, c.rate);
-    const dir = Math.sign(dz) || -1;
-    const stopZ = dir < 0 ? Math.max(latch.z - ot, c.to.z) : Math.min(latch.z + ot, c.to.z);
-    c.latch = latch;
-    c.decel = true;
-    c.from = { ...latch }; c.to = { ...latch, z: stopZ }; c.t = 0;
-    c.dur = c.rate > 0 ? 2 * Math.abs(stopZ - latch.z) / (c.rate / 60) : 0;
-    for (const a of AX) m.pos[a] = latch[a];
-    note(`probe ${c.probe} trip latched at MPos Z=${r3(latch.z)}; decelerating ${r3(Math.abs(stopZ - latch.z))} mm at F${Math.round(c.rate)}`);
-    return true;
+    const over = Math.min(overtravelAt(o.overtravel, m.v * 60), b.len - s);
+    note(`probe ${b.probe} trip latched at MPos Z=${r3(latch.z)}; decelerating ${r3(over)} mm at F${Math.round(m.v * 60)}`);
+    b.latch = latch; b.decel = true;
+    b.from = { ...latch }; b.len = over; b.s = 0;
+    if (over > 0) b.a = m.v * m.v / (2 * over);
+    m.replan = true;
   }
   function probeEnd(c, hit) {
     const p = hit ? c.latch : m.pos;
     const noError = c.probe === 'G38.3' || c.probe === 'G38.5';
     if (!hit && !noError) alarm(5, 'probe fail: no contact within travel');
     m.probed = true;
-    m.prb = { x: p.x, y: p.y, z: p.z, ok: hit ? 1 : 0 };
-    send(`[PRB:${r3(p.x)},${r3(p.y)},${r3(p.z)}:${hit ? 1 : 0}]`);
+    m.prb = { x: stepped(p.x, 'x'), y: stepped(p.y, 'y'), z: stepped(p.z, 'z'), ok: hit ? 1 : 0 };
+    m.at = { ...m.pos };
+    send(`[PRB:${r3(m.prb.x)},${r3(m.prb.y)},${r3(m.prb.z)}:${m.prb.ok}]`);
     note(`probe ${c.probe} ${hit ? 'contact' : 'no contact'}: [PRB] Z=${r3(p.z)}, stopped at MPos Z=${r3(m.pos.z)}, switch ${m.pressed ? 'pressed' : 'open'} (bit delta ${r3(m.bit)} mm)`);
     m.sync = false;
     send('ok');
@@ -316,8 +371,8 @@ function createSim(options = {}) {
     return { words };
   }
   const unsupported = (line, why) => { note(`UNSUPPORTED (${why}) in: ${line}`); ev.emit('unsupported', { line, why }); return 'error:20'; };
-  function lastTarget() { for (let i = m.queue.length - 1; i >= 0; i--) if (m.queue[i].to) return m.queue[i].to; return m.cur && m.cur.to ? m.cur.to : m.pos; }
-  // Grbl 1.1 gc_execute_line and mc_arc: the chords of an arc, each with its distance along the path, or an error.
+  const lastTarget = () => m.at; // Grbl's gc_state.position
+  // Grbl 1.1 gc_execute_line and mc_arc: the ends of an arc's chords, or an error.
   function arc(v, from, to, cw, uf) {
     const [a, b] = { G17: ['x', 'y'], G18: ['z', 'x'], G19: ['y', 'z'] }[m.modal.plane];
     const lin = AX.find((q) => q !== a && q !== b), word = { x: 'I', y: 'J', z: 'K' };
@@ -342,7 +397,6 @@ function createSim(options = {}) {
     if (cw) { if (turn >= -5e-7) turn -= 2 * Math.PI; } else if (turn <= 5e-7) turn += 2 * Math.PI;
     const n = Math.max(1, Math.floor(Math.abs(0.5 * turn * radius) / Math.sqrt(S(12) * (2 * radius - S(12)))) || 0);
     const path = [];
-    let at = from, s = 0, maxFeed = Infinity;
     for (let k = 1; k <= n; k++) {
       const t = turn * k / n, p = { ...to };
       if (k < n) {
@@ -350,11 +404,9 @@ function createSim(options = {}) {
         p[b] = from[b] + j - i * Math.sin(t) - j * Math.cos(t);
         p[lin] = from[lin] + (to[lin] - from[lin]) * k / n;
       }
-      const d = { x: p.x - at.x, y: p.y - at.y, z: p.z - at.z }, len = Math.hypot(d.x, d.y, d.z);
-      if (len) maxFeed = Math.min(maxFeed, len / maxRapid(d) * 60);
-      s += len; path.push({ ...p, s }); at = p;
+      path.push(p);
     }
-    return { path, maxFeed };
+    return { path };
   }
   // Returns 'ok' | 'error:N' | null (reply comes later)
   function gcode(line, jog = false) {
@@ -368,7 +420,7 @@ function createSim(options = {}) {
       else if (v[L] !== undefined) return 'error:25';
       else v[L] = n;
     }
-    let motion = null, nonModal = null, absOverride = false, units = m.modal.units, dist = m.modal.dist;
+    let pause = false, motion = null, nonModal = null, absOverride = false, units = m.modal.units, dist = m.modal.dist;
     for (const g of gs) {
       if (['0', '1', '2', '3', '38.2', '38.3', '38.4', '38.5', '80'].includes(g)) motion = 'G' + g;
       else if (['4', '10', '28', '30', '28.1', '30.1', '92', '92.1'].includes(g)) nonModal = 'G' + g;
@@ -399,11 +451,11 @@ function createSim(options = {}) {
       else if (code === '6') {
         if (o.m6 === 'error') { note('M6 reached the controller: Grbl 1.1 rejects it (error:20); the sender should intercept it'); ev.emit('unsupported', { line, why: 'M6' }); return 'error:20'; }
         note('M6 accepted as a no-op (--m6 ok)');
-      } else if (code === '0' || code === '1') enqueue({ kind: 'action', fn: () => { m.state = 'Hold'; note(`M${code} program pause: Hold until ~`); } });
-      else if (code === '2' || code === '30') enqueue({ kind: 'action', fn: () => {
+      } else if (code === '0' || code === '1') { m.state = 'Hold'; pause = true; note(`M${code} program pause: Hold until ~`); }
+      else if (code === '2' || code === '30') {
         Object.assign(m.modal, { motion: 'G1', wcs: 54, plane: 'G17', dist: 'G90', feedMode: 'G94', spindle: 'M5', coolant: 'M9' });
         m.ov = { feed: 100, rapid: 100, spindle: 100 }; send('[MSG:Pgm End]');
-      } });
+      }
       else return unsupported(line, `M${code}`);
     }
     const P = v.P !== undefined ? Math.round(v.P) : undefined;
@@ -423,7 +475,7 @@ function createSim(options = {}) {
       for (const a of AX) {
         const val = v[a.toUpperCase()];
         if (val === undefined) continue;
-        w[a] = L === 2 ? val * uf : m.pos[a] - m.g92[a] - (a === 'z' ? m.tlo : 0) - val * uf;
+        w[a] = L === 2 ? val * uf : m.at[a] - m.g92[a] - (a === 'z' ? m.tlo : 0) - val * uf;
       }
       note(`G10 L${L} P${P ?? 0} at MPos Z=${r3(m.pos.z)} -> G${idx} offset ${r3(w.x)},${r3(w.y)},${r3(w.z)}`);
       ev.emit('zero', { idx, offset: { ...w }, mpos: { ...m.pos } });
@@ -465,6 +517,7 @@ function createSim(options = {}) {
       return 'ok';
     }
     if (motion) m.modal.motion = motion;
+    if (pause) { m.sync = m.paused = true; return null; } // the ok comes after the resume
     if (!hasAxis) return motion === 'G2' || motion === 'G3' ? 'error:26' : 'ok';
     const mo = m.modal.motion;
     if (mo === 'G80') return 'error:20';
@@ -474,12 +527,12 @@ function createSim(options = {}) {
     const feed = v.F !== undefined ? v.F * uf : m.feed;
     if (!feed) return 'error:22';
     if (mo === 'G2' || mo === 'G3') {
-      const { err, path, maxFeed } = arc(v, lastTarget(), target, mo === 'G2', uf);
+      const { err, path } = arc(v, lastTarget(), target, mo === 'G2', uf);
       if (err) { note(`${err}: arc ${line}`); return err; }
       if (!path.every(softLimitOk)) { alarm(2, 'soft limit'); return 'ok'; }
-      enqueue({ kind: 'feed', to: target, feed, number: v.N, path, maxFeed, i: 0 });
+      for (const to of path) enqueue({ kind: 'feed', to, feed, number: v.N });
       // Grbl replies once the last chord is in the planner, so a long arc holds back its ok.
-      if (queued() <= PLANNER) return 'ok';
+      if (planned() <= PLANNER) return 'ok';
       m.sync = m.arcWait = true;
       return null;
     }
@@ -535,15 +588,11 @@ function createSim(options = {}) {
       if (m.state !== 'Idle' && m.state !== 'Alarm') return 'error:8';
       // Measured: no reply to ? during the cycle, then one Home report and the ok.
       m.state = 'Home'; m.sync = true; m.homeQuery = false;
-      const po = S(27);
-      const home = { x: -po, y: -po, z: -po };
-      const zHome = { ...m.pos, z: home.z };
-      const t = 1.5;
-      const fz = Math.abs(m.pos.z - home.z) / t * 60 || 1;
-      const fxy = Math.max(Math.abs(m.pos.x - home.x), Math.abs(m.pos.y - home.y)) / t * 60 || 1;
-      enqueue({ kind: 'feed', to: zHome, feed: fz, home: true });
-      enqueue({ kind: 'feed', to: home, feed: fxy, home: true, done: () => {
-        m.homed = true; m.sync = false; note('homing complete (Z, then XY)');
+      // Measured: Z, then X and Y together, at the seek rate $25, and 1.90 s for the slow passes.
+      const home = { x: -S(27), y: -S(27), z: -S(27) }, seek = S(25) / 60, d = AX.map((a) => Math.abs(m.pos[a] - home[a]));
+      enqueue({ kind: 'home', home: true, secs: d[2] / seek, goal: { ...m.pos, z: home.z } });
+      enqueue({ kind: 'home', home: true, secs: 1.9 + Math.max(d[0], d[1]) / seek, goal: home, done: () => {
+        m.homed = true; m.sync = false; m.at = { ...m.pos }; note('homing complete (Z, then XY)');
         if (m.homeQuery) statusReport();
         send('ok');
       } });
@@ -583,9 +632,25 @@ function createSim(options = {}) {
   // Measured: a jog is acknowledged about 8 ms after it is sent. Until then a jog cancel is ignored.
   const JOG_PARSE_MS = 8;
   let jogAt = 0;
-  const pendingBytes = () => pending.reduce((n, l) => n + l.length + 1, 0);
-  const needsSync = (line) => /G\s*0*38\s*\.|G\s*0*10(?![.\d])|G\s*0*28\s*\.\s*1|G\s*0*30\s*\.\s*1/i.test(line.replace(/\([^)]*\)|;.*$/g, ''))
-    || /^\$\d+=/.test(line);
+  // Measured: a reply and its answer take about 6 ms over USB, lines come in at 115200 baud, and Grbl needs 2.7 ms (9 characters)
+  // to 4.8 ms (40) for each. In programs of short moves the planner then never fills and the machine runs slower.
+  const LINK = 0.006, BYTE = 10 / 115200;
+  const work = (line) => 0.002 + 0.000067 * (line.length + 1);
+  let arrival = 0, ready = 0; // when the last line came in, and when Grbl was done with the last one it ran
+  const pendingBytes = () => pending.reduce((n, l) => n + l.text.length + 1, 0);
+  // Lines Grbl runs only when the planner is empty: probes, dwells, stored positions, a changed work offset,
+  // a changed spindle or coolant state, and program pause and end.
+  function needsSync(line) {
+    if (line.startsWith('$')) return /^\$\d+=/.test(line);
+    const words = (parseWords(line).words ?? []).map(([letter, n]) => letter + n);
+    return words.some((w) => /^(G(38\.\d|4|10|28\.1|30\.1|92|92\.1|43\.1|49)|M(0|1|2|30))$/.test(w)
+      || (/^G5[4-9]$/.test(w) && w !== 'G' + m.modal.wcs)
+      || (/^M[345]$/.test(w) && w !== m.modal.spindle)
+      || (/^M[789]$/.test(w) && w !== m.modal.coolant)
+      || (w[0] === 'S' && m.modal.spindle !== 'M5' && w !== 'S' + m.sp));
+  }
+  // Grbl takes a line out of the receive buffer before it waits for the planner.
+  const parsing = () => (pending.length && m.state !== 'Hold' && busy() && !m.sync ? pending[0].text.length + 1 : 0);
   function handleLine(line) {
     log('rx', line);
     ev.emit('rx', line);
@@ -599,51 +664,66 @@ function createSim(options = {}) {
     else if (line.startsWith('$')) {
       const allowedInAlarm = ['$', '$$', '$#', '$G', '$I', '$N', '$X', '$H', '$C', '$SLP'].includes(u) || u.startsWith('$RST=') || /^\$\d+=/.test(u);
       res = m.state === 'Alarm' && !allowedInAlarm ? 'error:9' : dollar(line);
-    } else if (m.state === 'Alarm') res = 'error:9';
+    } else if (m.state === 'Alarm' || m.state === 'Jog') res = 'error:9';
     else res = gcode(line);
     if (res) send(res);
   }
+  let waited = false; // the next line was ready before the planner had room
   function processPending() {
-    if (m.arcWait && queued() <= PLANNER) { m.sync = m.arcWait = false; send('ok'); }
-    while (pending.length && !m.sync && !m.halted) {
-      const line = pending[0];
+    if (m.arcWait && planned() <= PLANNER) { m.sync = m.arcWait = false; send('ok'); }
+    // Measured: nothing is read during a hold. The replies come after the resume.
+    while (pending.length && !m.sync && !m.halted && m.state !== 'Hold') {
+      const { text: line, at } = pending[0];
+      const done = Math.max(at, ready) + work(line) / o.speed;
+      if (moving() && machineTime() < done) break;
       if (/^\$J=/i.test(line) && Date.now() < jogAt) break;
-      if (queued() >= PLANNER && !/^\$/.test(line)) break;
+      if (planned() >= PLANNER && !/^\$/.test(line)) { waited = true; break; }
       if (needsSync(line) && busy() && m.state !== 'Alarm') break;
       pending.shift();
+      ready = waited || !moving() ? machineTime() : done;
+      waited = false;
       handleLine(line);
     }
   }
   function receive(line) {
-    pending.push(line.trim());
+    tick();
+    acked = 0;
+    const speed = m.cur ? speedOf(m.cur) : o.speed;
+    arrival = Math.max(machineTime() + LINK / speed, arrival) + (line.length + 1) * BYTE / speed;
+    pending.push({ text: line.trim(), at: arrival });
     ev.emit('line', line.trim(), pendingBytes());
-    if (/^\s*\$J=/i.test(line) && m.state === 'Idle') { jogAt = Date.now() + JOG_PARSE_MS; setTimeout(processPending, JOG_PARSE_MS + 1); }
+    if (/^\s*\$J=/i.test(line) && m.state === 'Idle') { jogAt = Date.now() + JOG_PARSE_MS; setTimeout(tick, JOG_PARSE_MS + 1); }
     if (pendingBytes() > RX_BUF) note(`WARNING sender overfilled Grbl's ${RX_BUF}-byte receive buffer (${pendingBytes()} bytes unprocessed)`);
-    processPending();
+    tick();
   }
   function softReset(banner = true) {
-    const homing = m.state === 'Home', moving = m.brake || (busy() && m.state !== 'Hold');
-    m.queue = []; m.cur = null; m.brake = null; m.spStop = false; pending = []; m.sync = m.arcWait = m.halted = m.probed = false;
+    const homing = m.state === 'Home', inMotion = m.brake || homing || (moving() && m.state !== 'Hold');
+    m.queue = []; m.cur = null; m.brake = null; m.v = 0; m.at = { ...m.pos }; m.spStop = m.paused = false; arrival = ready = 0; waited = false; pending = []; m.sync = m.arcWait = m.halted = m.probed = false;
     m.modal.spindle = 'M5'; m.modal.coolant = 'M9';
     Object.assign(m.modal, { motion: 'G0', wcs: 54, plane: 'G17', units: 'G21', dist: 'G90', feedMode: 'G94' });
     m.feed = m.sp = m.tool = 0;
     m.ov = { feed: 100, rapid: 100, spindle: 100 };
-    if (moving && m.state !== 'Alarm') { m.homed = false; m.state = 'Alarm'; send(homing ? 'ALARM:6' : 'ALARM:3'); if (homing) send('ok'); note('reset while in motion: position lost, homing required'); }
+    if (inMotion && m.state !== 'Alarm') { m.homed = false; m.state = 'Alarm'; send(homing ? 'ALARM:6' : 'ALARM:3'); if (homing) send('ok'); note('reset while in motion: position lost, homing required'); }
     else if (m.state !== 'Alarm') m.state = 'Idle';
     if (banner) greet();
   }
-  function feedHold() { if (m.state === 'Run') { m.state = 'Hold'; brake(() => {}); } }
+  // Measured: a hold also works at rest.
+  function feedHold() { if (m.state === 'Run' || m.state === 'Idle') { m.state = 'Hold'; brake(() => {}); } }
+  const flagged = {};
   function realtime(b) {
+    tick();
     ev.emit('realtime', b);
     const name = RT_NAMES[b] || ('0x' + b.toString(16));
     log('rx-rt', b === 0x3f ? '?' : name, { hex: '0x' + b.toString(16) });
+    // Measured: Grbl keeps one flag for each override, so the same byte sent again at once counts once.
+    if (b >= 0x90 && b <= 0x9d) { if (performance.now() - (flagged[b] ?? -9) < 2) return; flagged[b] = performance.now(); m.replan = true; }
     switch (b) {
       case 0x3f: if (m.state === 'Home') m.homeQuery = true; else statusReport(); break;
       case 0x21:
         if (m.state === 'Jog') cancelJog();
         else feedHold();
         break;
-      case 0x7e: if (m.state === 'Hold' && !m.brake) { m.spStop = false; m.state = busy() ? 'Run' : 'Idle'; } break;
+      case 0x7e: if (m.state === 'Hold' && !m.brake) { m.spStop = false; m.state = moving() || m.queue.length ? 'Run' : 'Idle'; if (m.paused) { m.paused = m.sync = false; send('ok'); } startNext(); } break;
       case 0x18: softReset(true); break;
       case 0x85: if (m.state === 'Jog') cancelJog(); break;
       case 0x87: note('0x87 ignored (Grbl 1.1 discards it; gSender uses this to tell Grbl from grblHAL)'); break;

@@ -17,8 +17,7 @@ async function boot(opts = {}) {
   const port = await sim.listen(0);
   const c = await connect(port);
   await c.wait(/^Grbl 1\.1h/);
-  await c.cmd('$H');
-  await c.idle();
+  if (opts.home !== false) { await c.cmd('$H'); await c.idle(); }
   return { sim, c, done: async () => { c.end(); await sim.close(); } };
 }
 // gSender 1.6.6 fixed-sensor tool change as recorded on 2026-12-19 (GUI log), with the
@@ -210,7 +209,7 @@ test('feed hold slows down (Hold:1), stops (Hold:0), keeps the spindle on; a res
   await pause(400);
   const held = await c.status();
   assert.match(held, /^<Hold:0\|.*\|FS:0,22000/);
-  assert.ok(near(at - sim.machine.pos.x, 6.94, 0.6), `stopped after ${at - sim.machine.pos.x} mm`);
+  assert.ok(near(at - sim.machine.pos.x, 9.86, 0.6), `stopped after ${at - sim.machine.pos.x} mm`);
   const x = sim.machine.pos.x;
   c.write('\x18'); await c.wait(/^Grbl 1\.1h/);
   assert.match(await c.status(), /^<Idle\|/);
@@ -233,7 +232,7 @@ test('jog cancel slows down; one that overtakes its jog is ignored', async () =>
   const at = sim.machine.pos.x;
   c.write(Buffer.from([0x85]));
   await c.idle();
-  assert.ok(near(at - sim.machine.pos.x, 6.94, 0.6 + 2 * 5000 / 60 * 0.02), `stopped after ${at - sim.machine.pos.x} mm`);
+  assert.ok(near(at - sim.machine.pos.x, 9.86, 0.6 + 2 * 5000 / 60 * 0.02), `stopped after ${at - sim.machine.pos.x} mm`);
   c.write(Buffer.concat([Buffer.from('$J=G91 G21 X-500 F5000\n'), Buffer.from([0x85])]));
   await c.wait(/^ok$/); await pause(200);
   assert.strictEqual(sim.machine.state, 'Jog');
@@ -278,7 +277,7 @@ test('homing is silent until one Home report and the ok; a reset during it raise
 
 test('jogs and cuts are limited to the axis maximum rates', async () => {
   const { c, sim, done } = await boot({ speed: 1 });
-  await c.cmd('$J=G91 G21 Z-50 F9000'); await pause(60);
+  await c.cmd('$J=G91 G21 Z-50 F9000'); await pause(250);
   assert.match(await c.status(), /^<Jog\|.*\|FS:3000,/);
   assert.strictEqual(sim.machine.cur.rate, 3000);
   await done();
@@ -343,21 +342,21 @@ test('arcs follow the circle, in the commanded direction, within the arc toleran
   await c.cmd('G91');
   // line, centre and radius in the arc plane, which side of the centre the path must reach, end point
   const cases = [
-    ['G2 X10 Y10 I10 J0 F2000', 'xy', [10, 0], 10, (p) => p.y > p.x - 0.01, [10, 10, 0]],
-    ['G3 X10 Y10 I0 J10 F2000', 'xy', [0, 10], 10, (p) => p.y < p.x + 0.01, [10, 10, 0]],
-    ['G3 X10 Y10 R10 F2000', 'xy', [0, 10], 10, (p) => p.y < p.x + 0.01, [10, 10, 0]],
-    ['G2 X10 Y10 R-10 F3000', 'xy', [0, 10], 10, (p) => p.x < 0.01 || p.y > 9.9, [10, 10, 0]],
+    ['G2 X10 Y10 I10 J0 F2000', 'xy', [10, 0], 10, (p) => p.y > p.x - 0.02, [10, 10, 0]],
+    ['G3 X10 Y10 I0 J10 F2000', 'xy', [0, 10], 10, (p) => p.y < p.x + 0.02, [10, 10, 0]],
+    ['G3 X10 Y10 R10 F2000', 'xy', [0, 10], 10, (p) => p.y < p.x + 0.02, [10, 10, 0]],
+    ['G2 X10 Y10 R-10 F3000', 'xy', [0, 10], 10, (p) => p.x < 0.02 || p.y > 9.9, [10, 10, 0]],
     ['G2 X0 Y0 Z-4 I5 F2000', 'xy', [5, 0], 5, () => true, [0, 0, -4]],
-    ['G18 G2 X10 Z10 I10 K0 F2000', 'zx', [0, 10], 10, (p) => p.x > p.z - 0.01, [10, 0, 10]],
-    ['G19 G3 Y5 Z5 J0 K5 F1000', 'yz', [0, 5], 5, (p) => p.z < p.y + 0.01, [0, 5, 5]],
+    ['G18 G2 X10 Z10 I10 K0 F2000', 'zx', [0, 10], 10, (p) => p.x > p.z - 0.02, [10, 0, 10]],
+    ['G19 G3 Y5 Z5 J0 K5 F1000', 'yz', [0, 5], 5, (p) => p.z < p.y + 0.02, [0, 5, 5]],
   ];
   for (const [line, [a, b], [ca, cb], r, side, end] of cases) {
-    // Grbl rounds the chord count down, so the error can pass $12 = 0.002 mm slightly.
+    // Grbl rounds the chord count down, so the error can pass $12 = 0.002 mm slightly. The chord ends and the position are both on whole steps: up to 0.018 mm more.
     const t = await traceLine(c, sim, line);
     assert.ok(t.seen.length > 20, line);
     for (const p of t.seen) {
       const miss = r - Math.hypot(p[a] - ca, p[b] - cb);
-      assert.ok(miss > -1e-6 && miss < 0.0023, `${line}: ${miss} mm inside the circle at ${JSON.stringify(p)}`);
+      assert.ok(miss > -0.018 && miss < 0.0203, `${line}: ${miss} mm inside the circle at ${JSON.stringify(p)}`);
       assert.ok(side(p), `${line}: wrong way round at ${JSON.stringify(p)}`);
     }
     assert.deepStrictEqual(['x', 'y', 'z'].map((q) => +t.end[q].toFixed(3) + 0), end, line);
@@ -374,7 +373,7 @@ test('a full circle takes its real time and a feed hold stops on it', async () =
   c.write('!'); await pause(200);
   assert.match(await c.status(), /^<Hold:0\|/);
   const p = { ...sim.machine.pos };
-  assert.ok(near(Math.hypot(p.x - x - 10, p.y - y), 10, 0.0023));
+  assert.ok(near(Math.hypot(p.x - x - 10, p.y - y), 10, 0.0203));
   assert.ok(p.y > y + 5 || p.x > x + 10, 'clockwise from the left side goes up first');
   await pause(100); assert.deepStrictEqual(sim.machine.pos, p);
   assert.ok(!c.lines.includes('ok'), 'the last chords are not planned yet');
@@ -414,5 +413,84 @@ test('bad arcs get Grbl\'s error codes and do not move', async () => {
   ]) assert.strictEqual(await c.cmd(line), reply, line);
   await c.idle();
   assert.deepStrictEqual(sim.machine.pos, before);
+  await done();
+});
+
+// Measured on the machine, 2026-12-31, in the middle of its travel: the time from the first line to the last report of motion.
+const straight = (points, feed) => ['G21 G90', ...points.map(([x, y]) => `G1 X${(x - 600).toFixed(3)} Y${(y - 600).toFixed(3)} F${feed}`)];
+const upTo = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+const timed = [
+  ['1 mm there and back', [[1, 0], [0, 0]], 3000, 168],
+  ['10 mm there and back', [[10, 0], [0, 0]], 3000, 613],
+  ['100 mm there and back at full speed', [[100, 0], [0, 0]], 5000, 2749],
+  ['ten 5 mm squares', upTo(40, (i) => [[5, 5, 0, 0][i % 4], [0, 5, 5, 0][i % 4]]), 3000, 7160],
+  ['40 zigzags of 30 degrees', upTo(40, (i) => [2 * (i + 1), i % 2 ? 0 : 0.536]), 3000, 3148],
+  ['100 moves of 1 mm in line', upTo(100, (i) => [i + 1, 0]), 5000, 1367],
+  ['1500 short moves in a spiral', upTo(1500, (i) => { const a = i / 40, r = 5 + 40 * i / 30000; return [r * Math.cos(a), r * Math.sin(a)]; }), 3000, 6357],
+];
+test('motion takes the machine\'s time', async () => {
+  // Each on its own emulator, all at once: they run in real time.
+  const wrong = await Promise.all(timed.map(async ([name, points, feed, real]) => {
+    const { c, sim, done } = await boot({ speed: 1, locked: false, home: false });
+    Object.assign(sim.machine.pos, { x: -600, y: -600, z: -20 }); sim.machine.at = { ...sim.machine.pos };
+    const t0 = performance.now();
+    assert.ok((await c.stream(straight(points, feed))).every((r) => r.reply === 'ok'));
+    await c.idle();
+    const ms = performance.now() - t0;
+    await done();
+    return Math.abs(ms - real) < 60 + real * 0.08 ? [] : [`${name}: ${Math.round(ms)} ms, the machine took ${real}`];
+  }));
+  assert.deepStrictEqual(wrong.flat(), []);
+});
+test('homing takes the machine\'s time: 20.41 s from X-600 Y-600 Z-20, 1.90 s from home', async () => {
+  const { c, done } = await boot({ speed: 20 });
+  const time = async () => { const t = performance.now(); await c.cmd('$H'); return (performance.now() - t) * 20 / 1000; };
+  assert.ok(near(await time(), 1.9, 0.8));
+  await c.cmd('G0 X-600 Y-600 Z-20'); await c.idle();
+  assert.ok(near(await time(), 20.41, 0.8));
+  await done();
+});
+test('a hold also works at rest, and lines sent during a hold wait for the resume', async () => {
+  const { c, done } = await boot();
+  c.write('!');
+  assert.match(await c.status(), /^<Hold:0\|/);
+  c.lines.length = 0; c.write('$G\n'); await pause(100);
+  assert.deepStrictEqual(c.lines, []);
+  c.write('~'); await c.wait(/^\[GC:/); await c.wait(/^ok$/);
+  assert.match(await c.status(), /^<Idle\|/);
+  await done();
+});
+test('M0, M30 and a changed work system wait for the motion before them; a dwell reports Idle', async () => {
+  const { c, sim, done } = await boot({ speed: 1 });
+  const after = async (line, reply = /^ok$/) => { await c.cmd('G91 G1 X-10 F3000'); c.lines.length = 0; c.write(line + '\n'); await pause(100); assert.deepStrictEqual(c.lines, [], line); await c.wait(reply); };
+  await after('G55'); await c.cmd('G54');
+  await after('M30', /Pgm End/); assert.strictEqual(await c.wait(/./), 'ok');
+  await c.cmd('G91 G1 X-10 F3000'); c.lines.length = 0; c.write('M0\n'); await pause(500);
+  assert.deepStrictEqual(c.lines, []); assert.match(await c.status(), /^<Hold:0\|/);
+  c.write('~'); await c.wait(/^ok$/);
+  c.write('G4 P0.2\n'); await pause(50); assert.match(await c.status(), /^<Idle\|/); await c.wait(/^ok$/);
+  assert.strictEqual(sim.machine.state, 'Idle');
+  await done();
+});
+test('a program line during a jog gets error:9', async () => {
+  const { c, done } = await boot({ speed: 1 });
+  await c.cmd('$J=G91 G21 X-100 F3000'); await pause(50);
+  assert.strictEqual(await c.cmd('G21'), 'error:9');
+  await done();
+});
+test('the same override byte sent again at once counts once', async () => {
+  const { c, sim, done } = await boot();
+  c.write(Buffer.from([0x92, 0x92, 0x92, 0x92, 0x92])); await pause(30);
+  assert.strictEqual(sim.machine.ov.feed, 90);
+  c.write(Buffer.from([0x92])); await pause(30);
+  assert.strictEqual(sim.machine.ov.feed, 80);
+  await done();
+});
+test('the machine stands on whole steps while the work zero keeps the exact target', async () => {
+  const { c, sim, done } = await boot();
+  await c.cmd('G53 G0 X-100.254 Y-600 Z-20.001'); await c.idle();
+  assert.match(await c.status(), /MPos:-100\.250,-600\.000,-20\.000/);
+  await c.cmd('G10 L20 P1 X0');
+  assert.ok(near(sim.machine.wcs[54].x, -100.254, 1e-6));
   await done();
 });

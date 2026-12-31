@@ -364,7 +364,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
     );
     await page.locator('#wcs').selectOption('G54');
     await click('[data-jog="X−"]');
-    await waitText('position', 'X -4.040');
+    await waitText('position', 'X -4.037'); // 2.540 mm, on the nearest step
     const jogged = sim.trace.lines.length;
     await measure('update');
     // The note still reads "Work Z updated" from the last cycle until this one starts.
