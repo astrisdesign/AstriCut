@@ -76,6 +76,6 @@ foreach ($start in ($starts | Sort-Object time)) {
   if ($start.name -in @('wsl.exe','wslhost.exe','wslrelay.exe')) { throw "Test process invoked WSL: $chain" }
 }
 if (-not $verifiedApp) { throw 'Missing process ancestry for the tested executable' }
-@{ sha=(git rev-parse HEAD); digest=$digest.ToLowerInvariant(); rounds=2; cases=18; image=$env:ImageVersion; run=$env:GITHUB_RUN_ID } |
+@{ sha=(git rev-parse HEAD); digest=$digest.ToLowerInvariant(); rounds=2; cases=22; image=$env:ImageVersion; run=$env:GITHUB_RUN_ID } |
   ConvertTo-Json | Set-Content windows-package.json
 Write-Output "Validated $digest"

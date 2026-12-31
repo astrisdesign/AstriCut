@@ -44,7 +44,8 @@ export function viewer(canvas) {
         pitch,
         dx,
         dy,
-        drag;
+        drag,
+        waiting = false;
     function fit(view) {
         if (views[view]) [yaw, pitch] = views[view];
         scale = 1;
@@ -60,12 +61,13 @@ export function viewer(canvas) {
         ctx.scale(dpi, dpi);
         if (!vertices) return;
         const s = (Math.min(w, h) * 0.41 * scale) / radius;
+        const [cy, sy, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
         function project(x, y, z) {
-            const across = x * Math.cos(yaw) - y * Math.sin(yaw);
-            const away = x * Math.sin(yaw) + y * Math.cos(yaw);
+            const across = x * cy - y * sy;
+            const away = x * sy + y * cy;
             return [
                 w / 2 + dx + s * across,
-                h / 2 + dy - s * (away * Math.sin(pitch) + z * Math.cos(pitch)),
+                h / 2 + dy - s * (away * sp + z * cp),
             ];
         }
         function point(i) {
@@ -100,12 +102,30 @@ export function viewer(canvas) {
             ctx.lineWidth = width;
             ctx.setLineDash(rapid ? [5, 4] : []);
             ctx.beginPath();
+            // Moves that continue each other are one line, without the points closer than half a pixel.
+            // Short pieces are stroked separately: one very long path is slow to draw.
+            let last = -1, x = 0, y = 0, skipped = null, points = 0;
+            const end = () => { if (skipped) ctx.lineTo(...skipped); skipped = null; };
             for (let i = 0; i < vertices.length; i += 6) {
                 if (colors[(i / 3) * 4 + 3] < 0.9 !== rapid) continue;
                 if (!rapid && i < done !== cut) continue;
-                ctx.moveTo(...point(i));
-                ctx.lineTo(...point(i + 3));
+                const joined = last === i - 3 && vertices[i] === vertices[last] &&
+                    vertices[i + 1] === vertices[last + 1] && vertices[i + 2] === vertices[last + 2];
+                if (!joined || points > 500) {
+                    end();
+                    if (points > 500) { ctx.stroke(); ctx.beginPath(); points = 0; }
+                    [x, y] = point(i);
+                    ctx.moveTo(x, y);
+                }
+                last = i + 3;
+                const to = point(last);
+                if (Math.abs(to[0] - x) < 0.5 && Math.abs(to[1] - y) < 0.5) { skipped = to; continue; }
+                [x, y] = to;
+                ctx.lineTo(x, y);
+                skipped = null;
+                points++;
             }
+            end();
             ctx.stroke();
         }
         ctx.setLineDash([]);
@@ -174,9 +194,24 @@ export function viewer(canvas) {
             gridUnit = mmPerUnit;
             paint();
         },
+        // A long program takes a while to draw. Leave four times as long free for the rest of the page.
         progress(lines) {
+            if (lines === doneLines) return;
             doneLines = lines;
+            if (!lines) return paint();
+            if (waiting) return;
+            waiting = true;
+            const begun = performance.now();
             paint();
+            const drawn = lines;
+            // The second frame starts after the first one has been drawn.
+            requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => {
+                waiting = false;
+                const latest = doneLines;
+                if (latest === drawn) return;
+                doneLines = drawn;
+                this.progress(latest);
+            }, Math.max(100, 4 * (performance.now() - begun)))));
         },
         clear() {
             vertices = null;

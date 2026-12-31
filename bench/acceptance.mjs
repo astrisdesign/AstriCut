@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { displayUnitsCase } from './display-units-case.mjs';
 import { setupCase } from './shapeoko-case.mjs';
 import { packagedCase, writeConfig } from './packaged-case.mjs';
+import { longProgramCase } from './long-program-case.mjs';
 import { jogCase, keyCase, lockCase, spindleCase } from './jog-case.mjs';
 import { simulator } from '../emulator/simulator.mjs';
 
@@ -64,6 +65,7 @@ const cases = [
     'jogging',
     'spindle and stop',
     'shapeoko setup',
+    'long program',
     'key bindings',
     'display units',
     'clean',
@@ -200,6 +202,8 @@ try {
                     await spindleCase(page, sim);
                 } else if (name === 'homing lock') {
                     await lockCase(page, sim);
+                } else if (name === 'long program') {
+                    await longProgramCase(page, sim);
                 } else {
                     const lines = Array.from(
                         { length: 45 },

@@ -122,7 +122,7 @@ Profiles are copied to the user's configuration folder only once. When a shipped
 
 ## Verification
 
-`.\build.cmd -Test` runs the unit tests, then 21 simulator cases twice against the packaged app, four at a time, each with its own ports and profile. A failure exits nonzero and prints the case, the job state and the last controller lines. To run some cases once: `ONLY` (names separated by commas), `ROUNDS` and `WORKERS` are environment variables of `bench/acceptance.mjs`, and `ASTRICUT_PACKAGE_EXE` names the app.
+`.\build.cmd -Test` runs the unit tests, then 22 simulator cases twice against the packaged app, four at a time, each with its own ports and profile. A failure exits nonzero and prints the case, the job state and the last controller lines. To run some cases once: `ONLY` (names separated by commas), `ROUNDS` and `WORKERS` are environment variables of `bench/acceptance.mjs`, and `ASTRICUT_PACKAGE_EXE` names the app.
 
 The simulator is an emulator of a Shapeoko 5 Pro, built from measurements on the machine: its Grbl settings, BitSetter trip and overtravel, feed hold and jog-cancel deceleration, silent homing and reset behaviour. The app, the development launchers and the test cases all use it, and it also runs on its own for other senders. See [emulator/README.md](emulator/README.md).
 

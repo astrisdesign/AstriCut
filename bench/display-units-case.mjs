@@ -93,6 +93,12 @@ export async function displayUnitsCase(page, sim, machineFile) {
     await click('[data-jog="X−"]');
     await page.waitForFunction(() => document.querySelector('#log').textContent.includes('$J='));
     await page.waitForFunction(() => document.querySelector('#wx').value === '-0.06906');
+    // Clear empties the traffic for good: the next line does not bring the old ones back.
+    await page.locator('#clear').evaluate((button) => button.click());
+    await page.waitForFunction(() => {
+        const text = document.querySelector('#log').textContent;
+        return text && !text.includes('$J=');
+    });
     await sim.refresh?.();
     assert(sim.trace.lines.some(line => /^\$J=G91 G21 X-0\.254 /.test(line)));
     await toggle();
