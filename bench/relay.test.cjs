@@ -44,7 +44,7 @@ test('one serial owner across sender death, early cancel race and reconnect', as
         write(data, _, done) {
             writes.push(data.toString('hex'));
             if (data[0] === 0x85) jogging = false;
-            if (writes.length === 2) setTimeout(() => { accepted = jogging = true; }, 5);
+            if (writes.length === 2) setTimeout(() => { accepted = jogging = true; serial.push('ok\r\n'); }, 5);
             done();
         },
     });
@@ -79,10 +79,53 @@ test('one serial owner across sender death, early cancel race and reconnect', as
     assert.equal(opens, 1);
     await until(() => !log.status.pending);
     const chunks = raw(dir).filter(e => e.hex);
-    assert.deepEqual(chunks.map(e => e.hex), [...writes, '6f6b0d0a3c4964']);
-    assert.deepEqual(chunks.map(e => e.dir), ['rx', 'rx', 'rx', 'rx', 'tx']);
+    assert.deepEqual(chunks.map(e => e.hex), [writes[0], '85', '6f6b0d0a', '85', '3f9e0d', '6f6b0d0a3c4964']);
+    assert.deepEqual(chunks.map(e => e.dir), ['rx', 'rx', 'tx', 'rx', 'rx', 'tx']);
     assert.equal(chunks.filter(e => e.injected).length, 2);
     assert.ok(chunks.every((e, i) => !i || BigInt(e.ns) >= BigInt(chunks[i - 1].ns)));
+});
+
+test('sender death stops a jog that Grbl had not read yet', async t => {
+    // As measured on the Shapeoko: Grbl reads no line while a cancelled jog slows down, and drops cancels meanwhile.
+    let state = 'Idle', unread = [], cancels = 0, received = false;
+    const read = () => {
+        if (state === 'Stopping' || !unread.length) return;
+        unread.shift();
+        state = 'Jog';
+        serial.push('o');
+        serial.push('k\r\n');
+    };
+    const serial = new Duplex({
+        read() {},
+        write(data, _, done) {
+            done();
+            if (data[0] !== 0x85) {
+                unread = data.toString().trim().split('\n');
+                received = true;
+                setTimeout(read, 60);
+                setTimeout(read, 60);
+                return;
+            }
+            cancels++;
+            if (state !== 'Jog') return;
+            state = 'Stopping';
+            setTimeout(() => { state = 'Idle'; read(); }, 60);
+        },
+    });
+    const relay = await bridge(0, () => serial, { record() {} });
+    t.after(() => relay.server.close());
+    const sender = connect(relay.server.address().port);
+    await once(sender, 'connect');
+    sender.write('$J=G91 X5 F100\n'.repeat(3));
+    await until(() => received);
+    sender.destroy();
+    await sleep(20);
+    const next = connect(relay.server.address().port);
+    t.after(() => next.destroy());
+    await until(() => relay.connected());
+    assert.equal(unread.length, 0);
+    assert.equal(state, 'Idle');
+    assert.equal(cancels, 4);
 });
 
 test('blocked disk bounds pending records, reports gaps and recovers after write failure', async t => {
@@ -160,6 +203,8 @@ test('Windows package survives an app replacement with one upstream connection',
     };
     const first = await launch();
     assert.equal(first.device, 'tcp:' + sim.address().port);
+    const { stdout: version } = await run(path.join(app, 'relay/node.exe'), [path.join(app, 'relay/launch.cjs'), 'version']);
+    assert.equal(first.version, version.trim());
     pid = first.pid;
     async function echo() {
         const s = connect(port);

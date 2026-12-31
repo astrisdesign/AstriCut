@@ -6,7 +6,7 @@
   "connection": {
     "host": "127.0.0.1",
     "port": 23,
-    "hint": "Start the USB relay (start-grbltap.cmd), then connect again."
+    "hint": "Check that the machine is switched on and its USB cable is plugged in."
   },
   "travel": {
     "x": [-1237, -1.5],

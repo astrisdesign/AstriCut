@@ -23,7 +23,7 @@ async function main() {
     const logs = path.resolve('..', 'logs');
     const log = trace(logs);
     const relay = await bridge(Number(port), () => open(device), log);
-    const status = () => JSON.stringify({ pid: process.pid, device, port, connected: relay.connected(), logs, ...log.status });
+    const status = () => JSON.stringify({ pid: process.pid, version: path.basename(process.cwd()), device, port, connected: relay.connected(), logs, ...log.status });
     const monitor = net.createServer(socket => {
         socket.on('error', () => {});
         socket.end(status() + '\n');

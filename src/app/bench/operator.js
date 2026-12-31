@@ -33,6 +33,7 @@ let awaitingReset = false,
     spindleWait = false;
 let config = { machines: [], bindings: {}, problems: [] },
     machineProfile = null,
+    opening = false,
     speed = null,
     rates = {};
 // referenced: machine coordinates are valid. homed: also valid for probing.
@@ -403,7 +404,7 @@ function render() {
             : machine || 'Synchronizing'
         : 'Disconnected';
     $('connect').textContent = connected ? 'Disconnect' : 'Connect';
-    $('connect').disabled = !socket.connected || !machineProfile || (running() && connected);
+    $('connect').disabled = !socket.connected || !machineProfile || opening || (running() && connected);
     $('machine-profile').disabled = connected;
     $('simulated').hidden = !machineProfile?.simulated;
     const startBlocked =
@@ -584,9 +585,10 @@ function interrupt(reason) {
     if (running() || sessionStorage.getItem('astricut.active'))
         fault = reason + ' · Job interrupted. Buffered moves may still run.';
     invalidateSetup(reason);
+    notice = '';
     referenced = false;
     connected = false;
-    showMachine = false;
+    showMachine = opening = false;
     machine = '';
     workflow = 'idle';
     waiting = false;
@@ -599,6 +601,7 @@ function interrupt(reason) {
     clearTimeout(heartbeatTimer);
     statusStale = true;
     render();
+    showRelay();
 }
 function selectMachine(id) {
     machineProfile = config.machines.find((m) => m.id === id) ||
@@ -611,6 +614,7 @@ function selectMachine(id) {
     $('jog-speed').replaceChildren(...machineProfile.jogSpeeds.map((s) => new Option(s.name, s.name)));
     selectSpeed(machineProfile.defaultJogSpeed);
     render();
+    showRelay();
 }
 function selectSpeed(name) {
     speed = machineProfile.jogSpeeds.find((s) => s.name === name) || speed;
@@ -1013,12 +1017,28 @@ $('connect').onclick = () => {
         } else close();
         return;
     }
+    openMachine(false);
+};
+function openMachine(openUsb) {
     fault = notice = '';
+    opening = true;
+    render();
     socket.emit(
         'open',
         host,
-        { machine: machineProfile.id },
-        (err) => {
+        { machine: machineProfile.id, openUsb },
+        async (err) => {
+            opening = false;
+            if (err?.usb) {
+                if (await ask('Open the machine on USB (' + err.usb + ')? This resets the controller and can spin the spindle. ' +
+                    'Confirm the VFD is off.')) openMachine(true);
+                return;
+            }
+            if (err?.usbFault) {
+                fault = err.message + '.';
+                render();
+                return;
+            }
             if (err) {
                 fault = String(err.message || err) + ' · ' + machineProfile.connection.host + ':' +
                     machineProfile.connection.port + '. ' + (machineProfile.connection.hint || '');
@@ -1031,8 +1051,41 @@ $('connect').onclick = () => {
             sessionStorage.removeItem('astricut.active');
             sessionStorage.setItem('astricut.paired', '1');
             render();
+            showRelay();
         },
     );
+}
+// The background relay that holds the USB port and logs its traffic.
+let relay = null;
+function showRelay() {
+    if (!machineProfile || machineProfile.simulated) {
+        relay = null;
+        renderRelay();
+        return;
+    }
+    socket.emit('relay:get', machineProfile.id, (info) => {
+        relay = info;
+        renderRelay();
+    });
+}
+function renderRelay() {
+    $('relay').hidden = !relay;
+    if (!relay) return;
+    $('relay-state').textContent = 'USB ' + relay.device + ' · ' + (relay.error ? 'Log fault: ' + relay.error
+        : relay.dropped ? relay.dropped + ' log records lost'
+        : relay.outdated ? 'Relay update ready. Release USB, then connect.' : 'Logging');
+    $('relay-stop').disabled = connected;
+    $('relay-stop').title = connected ? 'Disconnect first' : 'Lets another program use the machine';
+}
+setInterval(showRelay, 10000);
+$('relay-logs').onclick = () => socket.emit('relay:logs', machineProfile.id);
+$('relay-stop').onclick = async () => {
+    if (!(await ask('Release USB? This can reset the controller and spin the spindle. Confirm the VFD is off.')) || connected) return;
+    socket.emit('relay:stop', machineProfile.id, (err) => {
+        if (err) fault = err + '.';
+        render();
+        showRelay();
+    });
 };
 $('file').onchange = async (e) => {
     const f = e.target.files[0];

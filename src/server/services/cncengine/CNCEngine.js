@@ -34,6 +34,7 @@ import logger from '../../lib/logger';
 import store from '../../store';
 import config from '../configstore';
 import { findMachine, loadConfig, saveSetter } from '../machineconfig';
+import { openLogs, relayInfo, startRelay, stopRelay, usbToOpen } from '../relay';
 import taskRunner from '../taskrunner';
 import {
     GrblController,
@@ -539,6 +540,28 @@ class CNCEngine {
 
             socket.on('config:get', (callback) => callback(loadConfig()));
 
+            socket.on('relay:get', async (id, callback) => {
+                const machine = findMachine(id);
+                callback(machine ? await relayInfo(machine) : null);
+            });
+
+            socket.on('relay:logs', async (id) => {
+                const machine = findMachine(id);
+                const info = machine && await relayInfo(machine);
+                if (info) openLogs(info.logs);
+            });
+
+            socket.on('relay:stop', async (id, callback) => {
+                try {
+                    const machine = findMachine(id);
+                    if (!machine) throw new Error('Select a machine profile first');
+                    await stopRelay(machine);
+                    callback(null);
+                } catch (err) {
+                    callback(err.message);
+                }
+            });
+
             socket.on('config:save-setter', (id, position, callback) => {
                 try {
                     callback(null, saveSetter(id, position));
@@ -548,7 +571,7 @@ class CNCEngine {
             });
 
             // Open serial port
-            socket.on('open', (port, options, callback) => {
+            socket.on('open', async (port, options, callback) => {
                 // The address comes from the machine profile, never from the client.
                 const machine = findMachine(options?.machine);
                 if (!machine || port !== machine.connection.host) {
@@ -557,6 +580,18 @@ class CNCEngine {
                 }
                 if (this.connection?.isOpen() && this.machineId !== machine.id) {
                     callback('Another machine is connected. Disconnect it first.');
+                    return;
+                }
+                // Opening USB can spin the spindle, so the operator confirms it first.
+                try {
+                    const usb = await usbToOpen(machine);
+                    if (usb && !options.openUsb) {
+                        callback({ usb });
+                        return;
+                    }
+                    if (usb) await startRelay(machine);
+                } catch (err) {
+                    callback({ message: err.message, usbFault: true });
                     return;
                 }
                 this.machineId = machine.id;

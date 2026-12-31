@@ -27,16 +27,20 @@ This installs AstriCut in `%LOCALAPPDATA%\Programs\AstriCut` and adds it to the 
 ## Connect to a machine
 
 1. Under **Connection**, choose the machine. **Simulator** needs nothing else.
-2. For **Shapeoko 5 Pro**, switch off the VFD, because opening the USB port resets the controller and can spin the spindle. Disconnect every other sender and close any old Python tap. Run `start-grbltap.cmd` beside `AstriCut.exe`. Confirm the VFD is off. Check that the reported device is `COM15` (or supply the port, e.g. `start-grbltap.cmd COM7`). Close the launcher window after startup.
-3. Select **Connect**, then **Home**. The controller starts locked and has no position until it is homed.
+2. For **Shapeoko 5 Pro**, close every other program that uses the machine, then switch off the VFD. Opening the USB port resets the controller and can spin the spindle.
+3. Select **Connect**. The first time, AstriCut finds the Shapeoko on USB and asks you to confirm that the VFD is off. Then select **Home**. The controller starts locked and has no position until it is homed.
 
-AstriCut connects only to addresses on this computer, and only to those in a machine profile. Direct USB is not supported.
+AstriCut connects only to addresses on this computer, and only to those in a machine profile. The USB port is opened by a background relay, described below.
 
 ### USB relay
 
-The bundled relay holds the port at 115200 8N1 with DTR and RTS on. One sender can connect to `127.0.0.1:23`. Losing that sender sends jog cancel immediately and again after 20 ms because Grbl can ignore the first cancel before acknowledging the jog. This does not stop a running program or spindle.
+AstriCut starts a background relay that holds the USB port and logs every byte. It keeps running when AstriCut closes, crashes or is updated, so the controller is not reset and keeps its position. There is nothing to start or manage by hand.
 
-Run `start-grbltap.cmd status` to check the PID, device, sender connection and log health without connecting to Grbl. Starting again shows the existing owner. The relay runs from `%LOCALAPPDATA%\AstriCut\relay` through app exits and updates. To change relay versions or ports, switch off the VFD, confirm the machine is idle, disconnect, verify the PID and zero pending records, then end that PID in Task Manager. Start the new relay and home again.
+The **Connection** panel shows the USB port and the state of the log. **Open logs** opens the log folder. **Release USB**, available after **Disconnect**, stops the relay so that another program can use the machine. After an AstriCut update that changes the relay, the panel says so: switch off the VFD, select **Release USB**, connect again and home.
+
+If AstriCut disappears during a jog, the relay cancels the jog at once, and again after each `ok` until a sender returns. Grbl ignores a cancel until the jog runs, and a jog still in its buffer starts after the one before it has stopped. A new sender waits half a second for that. The relay never repeats a cancel on a timer: one that arrives just as a jog comes to rest can lock Grbl until a reset (seen once on the machine, 2026-12-31). A running program or spindle is not stopped.
+
+The relay holds the port at 115200 8N1 with DTR and RTS on, and one sender can connect to `127.0.0.1:23`. For another sender such as gSender, `start-grbltap.cmd` beside `AstriCut.exe` starts the same relay without AstriCut, and `start-grbltap.cmd status` prints its state.
 
 Under `%LOCALAPPDATA%\AstriCut\relay\logs`, each session has a readable log, line JSONL and raw JSONL. Raw records carry UTC and monotonic nanoseconds (`ns`), hex bytes toward Grbl (`rx`) or from Grbl (`tx`), and flags for injected cancels and absent senders. Write failures reference the original timestamp. Check `error`, `pending` and cumulative `dropped` in status. A slow or failed disk can leave gaps. The worker marks them when writing resumes.
 
@@ -45,7 +49,7 @@ Under `%LOCALAPPDATA%\AstriCut\relay\logs`, each session has a readable log, lin
 1. Follow the machine precautions below. Switch off the VFD at its power switch, remove the tool and chuck, and clear the travel area. Keep the VFD off throughout. Opening USB can reset Grbl.
 2. With each relay separately, home if locked, enter `$C` and verify `Check` with `?` before streaming. Compare p99 and worst round trip over 1,000 `G4 P0` lines, then throughput and missing raw bytes over 20,000 lines. Stop on any unexpected state, reset or log gap.
 3. Restart AstriCut twice and update the closed app while the relay runs. Verify the same relay PID, no boot banner and unchanged check state and position. Exiting check mode with `$C` resets Grbl. Home again.
-4. Check mode cannot prove a moving jog stops. Only with separate motion clearance, test a short, slow jog near the centre above fixtures, with the emergency stop at hand. Terminate the sender before and after jog acknowledgement in separate trials. Verify both cancels in the trace and actual motion stopped before the endpoint.
+4. Check mode cannot prove a moving jog stops. Only with separate motion clearance, test a short, slow jog near the centre above fixtures, with the emergency stop at hand. Terminate the sender before and after jog acknowledgement in separate trials. Send several jogs at once in some trials. Verify the cancels in the trace and that motion stopped before the endpoint.
 
 ## Jogging and keys
 
