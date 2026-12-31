@@ -6,10 +6,14 @@ const { once } = require('node:events');
 async function bridge(port, open, log, warming = false) {
     if (!warming) await warm();
     const { record } = log;
-    let client, controller, ready = false, cancelling = false, failed = false;
+    let client, waiting, controller, ready = false, cancelling = false, failed = false, tail = '';
     const server = net.createServer(socket => {
         socket.on('error', err => drop(socket, err.message));
-        if (!ready || client || cancelling) return socket.destroy();
+        if (!ready || client || (waiting && !waiting.destroyed)) return socket.destroy();
+        if (cancelling) waiting = socket;
+        else adopt(socket);
+    });
+    function adopt(socket) {
         client = socket;
         socket.setNoDelay(true);
         record('tap', 'Sender connected');
@@ -18,13 +22,14 @@ async function bridge(port, open, log, warming = false) {
         });
         socket.on('end', () => drop(socket, 'end'));
         socket.on('close', () => drop(socket, 'close'));
-    });
+    }
     function fatal(err) {
         if (failed) return;
         failed = true;
         ready = false;
         record('tap', 'Controller lost: ' + err.message);
         client?.destroy();
+        waiting?.destroy();
         server.close();
         // Allow final write errors to reach the worker, even if disk is slow.
         setTimeout(() => process.exit(1), 500);
@@ -54,14 +59,29 @@ async function bridge(port, open, log, warming = false) {
         socket.destroy();
         if (failed) return;
         cancelling = true;
-        const cancel = () => forward('rx', Buffer.from([0x85]), controller, true);
+        tail = '';
         cancel();
         record('tap', 'Sender lost: ' + why);
-        // Grbl can ignore a cancel before the jog's ok (~8 ms on the Shapeoko).
+        // A jog left in Grbl's buffer starts once the one before it has stopped. Keep the next sender waiting until then.
         setTimeout(() => {
-            if (!failed) cancel();
             cancelling = false;
-        }, 20);
+            const next = waiting;
+            waiting = null;
+            if (next && !next.destroyed && !failed) adopt(next);
+        }, warming ? 0 : 500);
+    }
+    function cancel() {
+        forward('rx', Buffer.from([0x85]), controller, true);
+    }
+    // Grbl ignores a cancel until the jog runs, and says ok once it does. So without a sender, cancel after every ok.
+    // Never cancel on a timer: a cancel that arrives as a jog comes to rest can lock Grbl until a reset.
+    function reply(data) {
+        forward('tx', data, client);
+        if (client) return;
+        tail = (tail + data.toString('latin1')).slice(-4096);
+        if (!/ok\r?\n/.test(tail)) return;
+        tail = tail.slice(tail.lastIndexOf('\n') + 1);
+        cancel();
     }
     server.listen({ host: '127.0.0.1', port, exclusive: true });
     await once(server, 'listening');
@@ -73,7 +93,7 @@ async function bridge(port, open, log, warming = false) {
     }
     controller.on('error', fatal);
     controller.on('close', () => fatal(Error('closed')));
-    controller.on('data', data => forward('tx', data, client));
+    controller.on('data', reply);
     ready = true;
     record('tap', 'Controller open');
     return { server, connected: () => !!client };
@@ -100,7 +120,7 @@ async function warm() {
             await once(sender, 'data');
         }
         sender.destroy();
-        await new Promise(resolve => setTimeout(resolve, 40)); // Past the second cancel.
+        await new Promise(resolve => setTimeout(resolve, 40)); // Past the cancel.
     }
     server.close();
     controller.removeAllListeners('close').on('error', () => {}).destroy();

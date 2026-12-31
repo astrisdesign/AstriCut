@@ -4,6 +4,13 @@ const net = require('node:net');
 const { fork } = require('node:child_process');
 const { createHash } = require('node:crypto');
 
+const files = ['node.exe', 'owner.cjs', 'trace.cjs', 'serialport.node'];
+function version() {
+    const hash = createHash('sha256');
+    for (const name of files) hash.update(fs.readFileSync(path.join(__dirname, name)));
+    return hash.digest('hex').slice(0, 20);
+}
+
 function launch(root, device, port) {
     const pipe = process.platform === 'win32' ? '\\\\.\\pipe\\AstriCut-relay-' + port : path.join(root, 'status-' + port);
     const check = net.connect(pipe);
@@ -19,10 +26,7 @@ function launch(root, device, port) {
     check.on('error', error => {
         if (error.code !== 'ENOENT' && error.code !== 'ECONNREFUSED') throw error;
         if (device === 'status') throw Error('No AstriCut relay running');
-        const files = ['node.exe', 'owner.cjs', 'trace.cjs', 'serialport.node'];
-        const hash = createHash('sha256');
-        for (const name of files) hash.update(fs.readFileSync(path.join(__dirname, name)));
-        const cwd = path.join(root, hash.digest('hex').slice(0, 20));
+        const cwd = path.join(root, version());
         if (!fs.existsSync(cwd)) {
             fs.mkdirSync(root, { recursive: true });
             const temp = fs.mkdtempSync(path.join(root, 'stage-'));
@@ -48,6 +52,8 @@ function launch(root, device, port) {
     });
 }
 if (require.main === module) {
-    launch(path.join(process.env.LOCALAPPDATA, 'AstriCut', 'relay'), process.argv[2] || 'COM15', 23);
+    const [device = 'COM15', port = 23] = process.argv.slice(2);
+    if (device === 'version') console.log(version());
+    else launch(path.join(process.env.LOCALAPPDATA, 'AstriCut', 'relay'), device, port);
 }
 module.exports = launch;

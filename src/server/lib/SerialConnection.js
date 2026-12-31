@@ -296,7 +296,7 @@ class SerialConnection extends EventEmitter {
 
         if (this.settings.network) {
             this.port.on('close', () => {
-                callback();
+                callback?.();
             });
             this.port.destroy();
         } else {

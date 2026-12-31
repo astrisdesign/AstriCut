@@ -68,6 +68,7 @@ Measured in the middle of the travel, 2026-12-31, by running the same moves on t
 - **Stopping:** a feed hold or a jog cancel starts to slow the machine down about 35 ms late, because Grbl has that much motion prepared.
 - **A hold** also works at rest (`Hold:0`). Lines sent during a hold, `$G` included, get their replies after the resume.
 - **`M0`, `M30` and a changed work system** wait for the motion before them. The `ok` for `M0` comes after the resume, the one for `M30` after `[MSG:Pgm End]`.
+- **A cancelled jog** slows down before Grbl reads the next line, so a jog left in the buffer then starts. Cancels that arrive meanwhile are lost.
 - **A dwell** reports `Idle`.
 - **During a jog** a program line gets `error:9`.
 - **Overrides:** the same override byte sent again at once counts once. Five -10% bytes together gave 90%.
@@ -83,4 +84,4 @@ Grbl 1.1 behaviour:
 - **Arcs** (`G2`/`G3` with `IJK` or `R`, in `G17`-`G19`, helical or full circle) run as chords within `$12` of the arc, one planner block each, as in Grbl's `mc_arc`. The `ok` comes when the last chord is in the planner. Bad arcs get Grbl's `error:26`, `27`, `33`, `34` and `35`. The error codes are from Grbl's source, not compared with the machine.
 - The spindle stop override (`0x9E`) turns the spindle off and on in `Hold:0`. Turning it on again sends `[MSG:Restoring spindle]` (3 of 3 on the machine, 2026-12-29).
 
-Not simulated: arc errors in check mode, spindle spin-up, the 9 ms before a status report arrives over USB, the speed-up and slow-down within homing, conflicting words in one line (Grbl's `error:21` and `error:24`, for example), limit switches, door, EEPROM persistence across restarts. After an injected `ALARM:1` lines wait for a reset, as in Grbl, but status reports continue.
+Not simulated: the lockup when a jog cancel arrives just as a jog comes to rest (`Idle`, but no line is read until a reset), arc errors in check mode, spindle spin-up, the 9 ms before a status report arrives over USB, the speed-up and slow-down within homing, conflicting words in one line (Grbl's `error:21` and `error:24`, for example), limit switches, door, EEPROM persistence across restarts. After an injected `ALARM:1` lines wait for a reset, as in Grbl, but status reports continue.

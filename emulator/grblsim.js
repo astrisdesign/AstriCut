@@ -671,8 +671,8 @@ function createSim(options = {}) {
   let waited = false; // the next line was ready before the planner had room
   function processPending() {
     if (m.arcWait && planned() <= PLANNER) { m.sync = m.arcWait = false; send('ok'); }
-    // Measured: nothing is read during a hold. The replies come after the resume.
-    while (pending.length && !m.sync && !m.halted && m.state !== 'Hold') {
+    // Measured: nothing is read during a hold, or while a cancelled jog slows down. The replies come after it.
+    while (pending.length && !m.sync && !m.halted && m.state !== 'Hold' && !m.brake) {
       const { text: line, at } = pending[0];
       const done = Math.max(at, ready) + work(line) / o.speed;
       if (moving() && machineTime() < done) break;
