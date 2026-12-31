@@ -74,7 +74,7 @@ export async function simulator({
     return {
         port: await sim.listen(port), trace, close: sim.close,
         // The work zero comes with every tenth status report. Make the next one nine reports away.
-        delayWorkZero: () => { sim.machine.rptCount = 0; },
+        delayWorkZero: () => { sim.machine.wcoIn = 9; },
     };
 }
 

@@ -3,7 +3,8 @@ const { once } = require('node:events');
 
 // Reserve the TCP endpoint before touching DTR. A probe on the data port
 // would itself become a sender and cause a cancel on disconnect.
-async function bridge(port, open, log) {
+async function bridge(port, open, log, warming = false) {
+    if (!warming) await warm();
     const { record } = log;
     let client, controller, ready = false, cancelling = false, failed = false;
     const server = net.createServer(socket => {
@@ -76,6 +77,34 @@ async function bridge(port, open, log) {
     ready = true;
     record('tap', 'Controller open');
     return { server, connected: () => !!client };
+}
+
+// Compile and page in the accept, forward and reply paths before the controller is opened.
+// This runs the bridge between two throwaway loopback sockets and logs nothing.
+async function warm() {
+    const echo = net.createServer(socket => {
+        socket.setNoDelay(true).on('error', () => {}).on('data', data => socket.write(data));
+    }).listen(0, '127.0.0.1');
+    await once(echo, 'listening');
+    let controller;
+    const { server } = await bridge(0, async () => {
+        controller = net.connect(echo.address().port, '127.0.0.1').setNoDelay(true);
+        await once(controller, 'connect');
+        return controller;
+    }, { record() {} }, true);
+    const line = Buffer.from('G1 X123.456 Y78.901 F1500\n');
+    for (let i = 0; i < 4; i++) {
+        const sender = net.connect(server.address().port, '127.0.0.1').setNoDelay(true);
+        for (let j = 0; j < 500; j++) {
+            sender.write(line);
+            await once(sender, 'data');
+        }
+        sender.destroy();
+        await new Promise(resolve => setTimeout(resolve, 40)); // Past the second cancel.
+    }
+    server.close();
+    controller.removeAllListeners('close').on('error', () => {}).destroy();
+    echo.close();
 }
 
 module.exports = bridge;

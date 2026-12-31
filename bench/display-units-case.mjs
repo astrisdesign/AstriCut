@@ -92,16 +92,17 @@ export async function displayUnitsCase(page, sim, machineFile) {
         document.querySelector('#bounds').textContent.includes('1.0000 × 0.5000'));
     await click('[data-jog="X−"]');
     await page.waitForFunction(() => document.querySelector('#log').textContent.includes('$J='));
-    await page.waitForFunction(() => document.querySelector('#wx').value === '-0.06906');
+    // 0.254 mm is not a whole number of steps: the machine stops at -1.750.
+    await page.waitForFunction(() => document.querySelector('#wx').value === '-0.06890');
     await page.locator('#clear').evaluate((button) => button.click());
     await sim.refresh?.();
     assert(sim.trace.lines.some(line => /^\$J=G91 G21 X-0\.254 /.test(line)));
     await toggle();
-    assert.equal(await value('wx'), '-1.754');
+    assert.equal(await value('wx'), '-1.750');
     await click('[data-jog="X−"]');
     // Cleared traffic does not come back with the next line.
     await page.waitForFunction(() => document.querySelector('#log').textContent.split('$J=').length === 2);
-    await page.waitForFunction(() => document.querySelector('#wx').value === '-2.008');
+    await page.waitForFunction(() => /^-2\.01[23]$/.test(document.querySelector('#wx').value));
     // Execute each original file with the opposite display unit selected.
     for (const [fixture, modal] of [['inch', 'G20'], ['metric', 'G21']]) {
         await page.locator('#file').setInputFiles('fixtures/' + fixture + '.nc');

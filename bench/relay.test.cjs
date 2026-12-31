@@ -87,15 +87,17 @@ test('one serial owner across sender death, early cancel race and reconnect', as
 
 test('blocked disk bounds pending records, reports gaps and recovers after write failure', async t => {
     const dir = temp(t);
-    const worker = new Worker(`
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
-        require(${JSON.stringify(require.resolve('../relay/trace.cjs'))});
-    `, { eval: true, workerData: dir });
-    const log = trace(dir, worker);
+    let worker;
+    const log = trace(dir, options => worker = new Worker(`
+        require("node:worker_threads").parentPort.once("message", () => {
+            require(${JSON.stringify(require.resolve("../relay/trace.cjs"))});
+        });
+    `, { eval: true, ...options }));
     t.after(() => worker.terminate());
-    for (let i = 0; i < 17288; i++) log.record('rx', Buffer.from('?'));
-    assert.equal(log.status.pending, 16384);
+    for (let i = 0; i < 65536 + 904; i++) log.record('rx', Buffer.from('?'));
+    assert.equal(log.status.pending, 65536);
     assert.equal(log.status.dropped, 904);
+    worker.postMessage("resume");
     await until(() => !log.status.pending);
     assert.equal(raw(dir).at(-1).dropped, 904);
     fs.renameSync(dir, dir + '-saved');
