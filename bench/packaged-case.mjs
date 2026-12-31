@@ -39,8 +39,22 @@ export async function packagedCase(executablePath, options, port, simPort) {
     let closing = false;
     const sim = { trace: {}, delayWorkZero: () => app.evaluate(() => global.astricutTest.delayWorkZero()) };
     const page = await app.firstWindow();
-    async function refresh() {
-        sim.trace = await app.evaluate(() => global.astricutTest.trace);
+    // Fetch only what is new. Copying the whole trace each time keeps this process so busy that the app seems to hang.
+    let last = Promise.resolve();
+    function refresh() {
+        const next = last.then(async () => {
+            const seen = Object.fromEntries(Object.entries(sim.trace).filter(([k, v]) => Array.isArray(v) && k !== 'offsets').map(([k, v]) => [k, v.length]));
+            const ask = () => app.evaluate((_, seen) => Object.fromEntries(Object.entries(global.astricutTest.trace)
+                .map(([k, v]) => [k, k in seen ? v.slice(seen[k]) : v])), seen);
+            // Playwright loses an answer now and then when the app collects garbage, and then reports a destroyed context.
+            const again = (e) => { if (closing || !/context was destroyed/.test(e.message)) throw e; return ask(); };
+            const added = await ask().catch(again).catch(again);
+            for (const k in added)
+                if (k in seen) sim.trace[k] = sim.trace[k].concat(added[k]);
+                else sim.trace[k] = added[k];
+        });
+        last = next.catch(() => {});
+        return next;
     }
     sim.refresh = refresh;
     await refresh();

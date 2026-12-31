@@ -93,11 +93,14 @@ export async function displayUnitsCase(page, sim, machineFile) {
     await click('[data-jog="X−"]');
     await page.waitForFunction(() => document.querySelector('#log').textContent.includes('$J='));
     await page.waitForFunction(() => document.querySelector('#wx').value === '-0.06906');
+    await page.locator('#clear').evaluate((button) => button.click());
     await sim.refresh?.();
     assert(sim.trace.lines.some(line => /^\$J=G91 G21 X-0\.254 /.test(line)));
     await toggle();
     assert.equal(await value('wx'), '-1.754');
     await click('[data-jog="X−"]');
+    // Cleared traffic does not come back with the next line.
+    await page.waitForFunction(() => document.querySelector('#log').textContent.split('$J=').length === 2);
     await page.waitForFunction(() => document.querySelector('#wx').value === '-2.008');
     // Execute each original file with the opposite display unit selected.
     for (const [fixture, modal] of [['inch', 'G20'], ['metric', 'G21']]) {

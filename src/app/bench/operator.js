@@ -291,6 +291,7 @@ let source = [], mapping = [], selected = -1, live = -1, resolved, resolvedWcs, 
 const numberedRows = new Map();
 let acknowledged = -1;
 const list = $('program-lines');
+let rows = []; // list.options searches the whole list after every change
 function rowText(i, marked = false) {
     const number = String(i + 1).padStart(String(source.length).length, ' ');
     return (marked ? '▸ ' : '  ') + number + '  │  ' + source[i];
@@ -319,12 +320,12 @@ for (const tab of tabs) {
 }
 function markLive(index) {
     if (index === live) return;
-    if (list.options[live]) {
-        list.options[live].classList.remove('live');
-        list.options[live].text = rowText(live);
+    if (rows[live]) {
+        rows[live].classList.remove('live');
+        rows[live].text = rowText(live);
     }
     live = index;
-    const row = list.options[live];
+    const row = rows[live];
     if (row) {
         row.classList.add('live');
         row.text = rowText(live, true);
@@ -370,10 +371,9 @@ function setFile(loaded) {
     file = loaded;
     source = file ? file.text.split(/\r\n|[\r\n]/) : [];
     list.replaceChildren();
-    const rows = document.createDocumentFragment();
+    rows = source.map((_, i) => new Option(rowText(i)));
     numberedRows.clear();
     source.forEach((line, i) => {
-        rows.append(new Option(rowText(i)));
         const match = /^\s*N(\d+)\s*(?=[A-Z])/i.exec(line);
         if (match) {
             const n = Number(match[1]);
@@ -381,7 +381,9 @@ function setFile(loaded) {
         }
     });
     acknowledged = -1;
-    list.append(rows);
+    const fragment = document.createDocumentFragment();
+    for (const row of rows) fragment.append(row);
+    list.append(fragment);
     list.selectedIndex = -1;
     list.onchange();
     live = -1;
@@ -398,6 +400,12 @@ let loading = true;
 let loadingJob;
 const cmd = (verb, ...args) => socket.emit('command', host, verb, ...args);
 const running = () => workflow !== 'idle' || waiting || Boolean(loadingJob);
+// These elements never change. Searching the page again would also pass every row of the program list.
+const found = new Map();
+function all(selector) {
+    if (!found.has(selector)) found.set(selector, [...document.querySelectorAll(selector)]);
+    return found.get(selector);
+}
 function render() {
     $('machine').textContent = connected
         ? homing
@@ -469,9 +477,9 @@ function render() {
         probe ||
         homing ||
         !['Idle', 'Alarm'].includes(machine);
-    for (const el of document.querySelectorAll('#wcs,#send,#command'))
+    for (const el of all('#wcs,#send,#command'))
         el.disabled = !available();
-    for (const el of document.querySelectorAll('[data-zero]'))
+    for (const el of all('[data-zero]'))
         el.disabled = !available() || showMachine;
     for (const axis of AXES) {
         const field = $('w' + axis);
@@ -480,7 +488,7 @@ function render() {
         if (field.readOnly && document.activeElement === field) field.blur();
     }
     // Stay enabled through a jog, or the browser drops the button release.
-    for (const el of document.querySelectorAll('[data-jog]'))
+    for (const el of all('[data-jog]'))
         el.disabled = !(canJog() || jogging) || (el.dataset.jog === 'Z−' && probeContact);
     // A program's speed shows while it runs. Otherwise the field holds the speed to start with.
     const spinning = spindleOn();
@@ -498,7 +506,7 @@ function render() {
     $('go').disabled = !connected || running();
     $('go-xy').disabled = !connected || running() || showMachine || Boolean(jogging?.goTo);
     $('go-xy').title = showMachine ? 'Choose a work system first' : 'Go to X0 Y0 in ' + $('wcs').value;
-    for (const el of document.querySelectorAll('[data-probe]')) {
+    for (const el of all('[data-probe]')) {
         const blocked = probeBlocker(el.dataset.probe);
         el.disabled = Boolean(blocked);
         el.title = blocked || 'Seek ' + Number(dim(machineProfile.bitSetter.seekFeed, 2)) + ', reprobe ' +
@@ -527,7 +535,7 @@ function render() {
             : '';
     $('probe-note').textContent =
         note || (probe || pending ? '' : probeBlocker('measure'));
-    for (const el of document.querySelectorAll('[data-override], [data-presets]'))
+    for (const el of all('[data-override], [data-presets]'))
         el.disabled =
             !connected || !!fault || !Array.isArray(status.ov) || !!probe;
 
@@ -576,10 +584,15 @@ function draw() {
         },
     );
 }
+// A job can log hundreds of lines a second, and each scroll lays out the page. Show them in batches.
+let logged = '', logTimer;
 function log(text) {
-    const el = $('log');
-    el.textContent = (el.textContent + text + '\n').slice(-6000);
-    el.scrollTop = el.scrollHeight;
+    logged = (logged + text + '\n').slice(-6000);
+    logTimer ??= setTimeout(() => {
+        logTimer = undefined;
+        $('log').textContent = logged;
+        $('log').scrollTop = $('log').scrollHeight;
+    }, 100);
 }
 function interrupt(reason) {
     if (running() || sessionStorage.getItem('astricut.active'))
@@ -725,7 +738,7 @@ function showHotkeys() {
     ]) {
         const keys = byAction.get(action);
         if (!keys) continue;
-        const el = document.querySelector(selector);
+        const [el] = all(selector);
         const text = (el.title.split('\nHotkey: ')[0] || actionLabel(action)) + '\nHotkey: ' + keys.join(' or ');
         if (el.title !== text) el.title = text;
     }
@@ -870,6 +883,8 @@ function finish() {
     waiting = false;
     sessionStorage.removeItem('astricut.active');
     sessionStorage.setItem('astricut.finished', 'Finished');
+    clearTimeout(progressTimer);
+    progressTimer = undefined;
     showProgress({ total: source.length, received: source.length });
 }
 socket.on('controller:reported-units', (units) => {
@@ -1075,14 +1090,20 @@ function showProgress(sender) {
     $('legend-done').hidden = !done;
     $('legend-todo').textContent = done ? 'Remaining' : 'Cut';
 }
+// The sender reports every line. Show the latest one at most 10 times a second.
+let progressTimer;
 socket.on('sender:status', (sender) => {
     // The sender rewinds when a job ends. Keep showing how far it got.
     if (file && sender?.name === jobName && (sender.received || !progress.done)) {
         const physical = mapping[Math.min(mapping.length, sender.received) - 1];
         if (physical != null) {
             acknowledged = physical;
-            showProgress({ total: source.length, received: physical + 1 });
-            render();
+            progressTimer ??= setTimeout(() => {
+                progressTimer = undefined;
+                if (acknowledged < 0) return; // another file or a new start
+                showProgress({ total: source.length, received: acknowledged + 1 });
+                render();
+            }, 100);
         }
     }
 });
@@ -1762,7 +1783,7 @@ socket.on('command:refused', (verb, reason) => {
     render();
 });
 $('clear').onclick = () => {
-    $('log').textContent = '';
+    $('log').textContent = logged = '';
 };
 const typing = (target) =>
     target.closest?.('input, select, textarea, [contenteditable]');
