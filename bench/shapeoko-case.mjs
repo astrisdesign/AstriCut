@@ -297,7 +297,8 @@ export async function setupCase(page, sim, sensor, machineFile) {
     for (const key of ['PageDown', 'PageUp', 'PageDown', 'PageUp']) {
         const sent = jogs();
         await page.keyboard.down(key);
-        await page.waitForTimeout(450);
+        // Down for longer than up: within 0.02 mm of the limit the app rightly sends no jog.
+        await page.waitForTimeout(key === 'PageDown' ? 700 : 450);
         await sim.refresh?.();
         assert.equal(jogs(), sent + 1, key + ' starts while it is held');
         await page.keyboard.up(key);
