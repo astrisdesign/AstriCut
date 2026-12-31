@@ -10,6 +10,16 @@ export async function longProgramCase(page, sim) {
     await page.locator('#file').setInputFiles({ name: 'long.nc', mimeType: 'text/plain', buffer: Buffer.from(text) });
     await page.waitForFunction(() => document.getElementById('name').textContent.includes('long.nc') &&
         document.getElementById('empty').hidden && !document.getElementById('run').disabled, null, { timeout: 30000 });
+    await page.locator('#program-tab').click();
+    const list = page.locator('#program-lines');
+    await list.press('End');
+    assert.equal(await list.getAttribute('aria-activedescendant'), 'line-' + count);
+    assert(await list.getByRole('option').count() < 100, 'only the visible rows are mounted');
+    await list.press('ArrowUp');
+    assert.equal(await list.getAttribute('aria-activedescendant'), 'line-' + (count - 1));
+    await list.press('Home');
+    assert.equal(await list.getAttribute('aria-activedescendant'), 'line-0');
+    await page.locator('#traffic-tab').click();
     // Time the page is blocked: how much later than asked its 5 ms timer fires.
     await page.evaluate(() => {
         window.blocked = [];
@@ -23,6 +33,22 @@ export async function longProgramCase(page, sim) {
     });
     await page.locator('#run').click();
     await page.waitForFunction(() => /^Line [1-9]/.test(document.getElementById('progress').textContent));
+    // A burst of input should cost one paint and leave the canvas allocation intact.
+    const paints = await page.locator('#preview').evaluate(async canvas => {
+        const ctx = canvas.getContext('2d'), clear = ctx.clearRect;
+        let count = 0;
+        ctx.clearRect = function (...args) { count++; return clear.apply(this, args); };
+        const changes = new MutationObserver(() => {});
+        changes.observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] });
+        for (let i = 0; i < 30; i++) canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 1 }));
+        const resized = changes.takeRecords().length;
+        changes.disconnect();
+        const immediate = count;
+        await new Promise(requestAnimationFrame);
+        delete ctx.clearRect;
+        return { immediate, count, resized };
+    });
+    assert.deepEqual(paints, { immediate: 0, count: 1, resized: 0 });
     const { share, worst, line } = await page.evaluate(async () => {
         window.blocked.length = 0;
         const from = performance.now();

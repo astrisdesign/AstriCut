@@ -20,9 +20,9 @@ export async function lineResumeCase(page, sim, abort) {
     await page.locator('#file').setInputFiles({name:'facing.nc', mimeType:'text/plain', buffer:Buffer.from(lines.join('\n'))});
     await page.locator('#program-tab').click();
     const list = page.locator('#program-lines');
-    await list.locator('option').nth(6).click();
+    await list.getByRole('option').nth(6).click();
     await list.press('ArrowDown');
-    assert.equal(await list.evaluate(el => el.selectedIndex), 7);
+    assert.equal(await list.getAttribute('aria-activedescendant'), 'line-7');
     await page.locator('#line-resume:enabled').waitFor();
     await shot('program-selection');
     const programTab = page.getByRole('tab', { name: 'Program' });
@@ -43,7 +43,7 @@ export async function lineResumeCase(page, sim, abort) {
     }
     await trafficTab.press('ArrowRight');
     assert.equal(await programTab.getAttribute('aria-selected'), 'true');
-    assert.equal(await list.evaluate(el => el.selectedIndex), 7);
+    assert.equal(await list.getAttribute('aria-activedescendant'), 'line-7');
     const resume = async () => {
         await page.locator('#line-resume').click();
         await page.locator('#ask-yes').click();
@@ -82,10 +82,23 @@ export async function lineResumeCase(page, sim, abort) {
         assert(at > last, line); last = at;
     }
     await page.waitForFunction(() => document.querySelector('#line-state').textContent.includes('Executing'));
-    assert.equal(await list.evaluate(el => el.selectedIndex), 7);
+    assert.equal(await list.getAttribute('aria-activedescendant'), 'line-7');
     await page.locator('#follow-line').click();
     await shot('program-live');
-    await page.locator('#stop').click();
+    await page.setViewportSize({ width: 540, height: 410 });
+    await list.scrollIntoViewIfNeeded();
+    const stop = page.locator('#stop');
+    await page.waitForFunction(() => document.querySelector('.strip #stop'));
+    const box = await stop.boundingBox();
+    assert(box.y >= 0 && box.y + box.height <= 410, 'Stop stays visible beside program navigation');
+    await list.locator('.live').waitFor({ state: 'visible' });
+    assert(await list.locator('.live').evaluate(row => {
+        const bounds = row.closest('[role=listbox]').getBoundingClientRect();
+        const rect = row.getBoundingClientRect();
+        return rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+    }), 'live line remains visible after resizing');
+    await shot('program-narrow');
+    await stop.click();
     await page.waitForFunction(() => document.querySelector('#job').textContent.includes('Stopped'));
     assert(!ack.includes('M30'));
 }

@@ -1,8 +1,27 @@
 // Work in millimetres internally. Unknown axes stay unknown until an absolute move defines them.
-export function resolveLine(lines, index, wcs) {
-    const pos = {};
-    let units, distance, motion, feed, rpm, spindle;
-    for (let i = 0; i <= index; i++) {
+const stride = 256;
+
+// Save state BEFORE each block of lines. A prefix with two origins cannot be resumed.
+export function indexLines(lines) {
+    const lookup = { checkpoints: [] };
+    lookup.failure = scan(lines, lines.length, null, {}, lookup);
+    return lookup;
+}
+
+export function resolveLine(lines, index, wcs, lookup) {
+    const checkpoint = lookup?.checkpoints[Math.floor(index / stride)];
+    if (lookup?.origin && lookup.origin.line <= index + 1 && lookup.origin.code !== wcs)
+        return { error: 'Unsupported block at line ' + lookup.origin.line };
+    if (lookup && !checkpoint) return lookup.failure;
+    return scan(lines, index, wcs, checkpoint);
+}
+
+function scan(lines, index, wcs, state = {}, lookup) {
+    const pos = { ...state.pos };
+    let { units, distance, motion, feed, rpm, spindle } = state;
+    for (let i = state.start ?? 0; i <= index && i < lines.length; i++) {
+        if (lookup && i % stride === 0)
+            lookup.checkpoints.push({ start: i, pos: { ...pos }, units, distance, motion, feed, rpm, spindle });
         const block = lines[i].replace(/\([^()]*\)|;.*/g, '').replace(/\s/g, '').toUpperCase();
         const words = [...block.matchAll(/([A-Z])([+-]?(?:\d+\.?\d*|\.\d+))/g)];
         const fail = () => ({ error: 'Unsupported block at line ' + (i + 1) });
@@ -17,8 +36,12 @@ export function resolveLine(lines, index, wcs) {
                 if ([0, 1].includes(n)) { group = 'motion'; if (i < index) motion = n; }
                 else if ([20, 21].includes(n)) { group = 'units'; if (i < index) units = n; }
                 else if ([90, 91].includes(n)) { group = 'distance'; if (i < index) distance = n; }
-                else if (n >= 54 && n <= 59 && 'G' + n === wcs) group = 'wcs';
-                else if ([4, 17, 94].includes(n)) group = 'G' + n;
+                else if (Number.isInteger(n) && n >= 54 && n <= 59) {
+                    const code = 'G' + n;
+                    if (lookup) lookup.origin ??= { code, line: i + 1 };
+                    if (code !== (lookup ? lookup.origin.code : wcs)) return fail();
+                    group = 'wcs';
+                } else if ([4, 17, 94].includes(n)) group = 'G' + n;
                 else return fail();
             } else if (letter === 'M' && [3, 4, 5].includes(n)) { if (i < index) spindle = n; }
             else if (letter === 'F' && n > 0) f = n;

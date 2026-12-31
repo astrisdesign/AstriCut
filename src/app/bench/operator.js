@@ -1,3 +1,4 @@
+import { programList } from './program-list.js';
 import { resolveLine, resumeLead } from './line-resume.mjs';
 import { io } from 'socket.io-client';
 import { viewer, drawPreview } from './preview.js';
@@ -5,6 +6,14 @@ import { inspectProgram, startIssue } from './program-checks.mjs';
 import { loadProgram, saveProgram } from './file-store.js';
 import { AXES, goToMoves, holdTarget, jogFeed, stepMove, words } from './jog.mjs';
 const $ = (id) => document.getElementById(id);
+// In the single-column layout the Program list scrolls the controls off screen.
+const narrow = matchMedia('(max-width: 560px)');
+function placeStop() {
+    if (narrow.matches) document.querySelector('.strip').prepend($('stop'));
+    else $('run').after($('stop'));
+}
+narrow.addEventListener('change', placeStop);
+placeStop();
 const host = '127.0.0.1',
     socket = io({ transports: ['websocket'] });
 let connected = false,
@@ -288,14 +297,14 @@ for (const axis of ['x', 'y', 'z']) {
 }
 let file, program = inspectProgram('');
 let source = [], mapping = [], selected = -1, live = -1, resolved, resolvedWcs, jobName = '';
-const numberedRows = new Map();
+let numberedRows = new Map(), lookup, fullMapping = [];
 let acknowledged = -1;
-const list = $('program-lines');
-let rows = []; // list.options searches the whole list after every change
-function rowText(i, marked = false) {
-    const number = String(i + 1).padStart(String(source.length).length, ' ');
-    return (marked ? '▸ ' : '  ') + number + '  │  ' + source[i];
-}
+const list = programList($('program-lines'), index => {
+    selected = index;
+    resolvedWcs = modal.wcs;
+    resolved = selected < 0 ? null : resolveLine(source, selected, modal.wcs, lookup);
+    render();
+});
 const tabs = [$('traffic-tab'), $('program-tab')];
 function selectTab(active) {
     for (const tab of tabs) {
@@ -319,76 +328,53 @@ for (const tab of tabs) {
     };
 }
 function markLive(index) {
-    if (index === live) return;
-    if (rows[live]) {
-        rows[live].classList.remove('live');
-        rows[live].text = rowText(live);
-    }
     live = index;
-    const row = rows[live];
-    if (row) {
-        row.classList.add('live');
-        row.text = rowText(live, true);
-        if (selected < 0 && !$('program-body').hidden)
-            list.scrollTop = Math.max(0, live * row.offsetHeight - list.clientHeight / 2);
-    }
+    list.mark(index);
 }
-list.onchange = () => {
-    selected = list.selectedIndex;
-    resolvedWcs = modal.wcs;
-    resolved = selected < 0 ? null : resolveLine(source, selected, modal.wcs);
-    render();
-};
-$('follow-line').onclick = () => {
-    list.selectedIndex = -1;
-    list.onchange();
-    const index = live;
-    markLive(-1);
-    markLive(index);
-};
+$('follow-line').onclick = () => list.follow();
 function linePlan() {
     if (selected < 0) return { error: 'Select a line' };
-    if (!available() || fault || lost || pending || loading || probeContact || spindleOn()) return { error: 'Machine must be idle and spindle off' };
+    if (!available() || fault || lost || pending || loading || loadError || probeContact || spindleOn()) return { error: 'Machine must be idle and spindle off' };
     if (!homed) return { error: 'Home before resuming' };
     if (program.toolChange || !/^G5[4-9]$/.test(modal.wcs) || !status.wco) return { error: 'Verify tool and work origin' };
     if (modal.plane !== 'G17' || modal.feedrate !== 'G94') return { error: 'Resume requires G17 and G94' };
     if (programBlocker()) return { error: programBlocker() };
     if (resolvedWcs !== modal.wcs) {
         resolvedWcs = modal.wcs;
-        resolved = resolveLine(source, selected, resolvedWcs);
+        resolved = resolveLine(source, selected, resolvedWcs, lookup);
     }
     if (resolved.error) return resolved;
     return resumeLead(resolved, { wcs: modal.wcs, wco: status.wco, travel: machineProfile.travel, height: machineProfile.home.z });
 }
-function sourceMap(start) {
-    return source.slice(start).flatMap((line, i) => line.trim() ? [start + i] : []);
-}
 function mapJob(index = 0, prefix = 0) {
     jobName = prefix ? file.name + ' · line ' + (index + 1) : file?.name;
-    mapping = Array(prefix).fill(null).concat(sourceMap(index));
+    mapping = prefix ? Array(prefix).fill(null).concat(fullMapping.filter(i => i >= index)) : fullMapping;
 }
-function setFile(loaded) {
+async function setFile(loaded, save = false) {
+    if (!loaded) return;
+    const worker = new Worker(new URL('./program-worker.js', import.meta.url), { type: 'module' });
+    let result;
+    try {
+        result = await new Promise((resolve, reject) => {
+            worker.onmessage = event => resolve(event.data);
+            worker.onerror = event => reject(new Error(event.message || 'Program check failed'));
+            worker.onmessageerror = () => reject(new Error('Unreadable program checks'));
+            worker.postMessage(loaded.text);
+        });
+    } finally {
+        worker.terminate();
+    }
+    if (save) {
+        await saveProgram(loaded);
+        sessionStorage.removeItem('astricut.lineResume');
+    }
     file = loaded;
-    source = file ? file.text.split(/\r\n|[\r\n]/) : [];
-    list.replaceChildren();
-    rows = source.map((_, i) => new Option(rowText(i)));
-    numberedRows.clear();
-    source.forEach((line, i) => {
-        const match = /^\s*N(\d+)\s*(?=[A-Z])/i.exec(line);
-        if (match) {
-            const n = Number(match[1]);
-            numberedRows.set(n, numberedRows.has(n) ? null : i);
-        }
-    });
-    acknowledged = -1;
-    const fragment = document.createDocumentFragment();
-    for (const row of rows) fragment.append(row);
-    list.append(fragment);
-    list.selectedIndex = -1;
-    list.onchange();
-    live = -1;
+    source = file.text.split(/\r\n|[\r\n]/);
+    ({ program, lookup, numbered: numberedRows, mapping: fullMapping } = result);
+    selected = live = acknowledged = -1;
+    resolved = null;
+    list.load(source);
     mapJob();
-    program = inspectProgram(file?.text || '');
     const warnings = program.warnings;
     $('program-warnings').textContent = warnings.join(' ');
     $('program-warnings').hidden = !warnings.length;
@@ -396,7 +382,7 @@ function setFile(loaded) {
 function programBlocker() {
     return startIssue(program, status.wpos?.z, modal.wcs, Number(dim(15.24)) + ' ' + unit());
 }
-let loading = true;
+let loading = true, loadError = '';
 let loadingJob;
 const cmd = (verb, ...args) => socket.emit('command', host, verb, ...args);
 const running = () => workflow !== 'idle' || waiting || Boolean(loadingJob);
@@ -421,7 +407,7 @@ function render() {
     $('machine-profile').disabled = connected;
     $('simulated').hidden = !machineProfile?.simulated;
     const startBlocked =
-        loading ||
+        loading || loadError ||
         !file ||
         Boolean(programBlocker()) ||
         !!jogging ||
@@ -546,7 +532,7 @@ function render() {
         (running()
             ? spindleWait ? 'Spindle starting · the job continues in 5 seconds'
                 : 'Job ' + (waiting ? 'awaiting controller Idle' : workflow)
-            : [
+            : loading ? 'Checking program' : loadError || [
                   sessionStorage.getItem('astricut.finished'),
                   lost && connected && 'Position lost: home before starting a job',
                   (program.toolChange || connected) && programBlocker(),
@@ -1050,22 +1036,22 @@ $('connect').onclick = () => {
 };
 $('file').onchange = async (e) => {
     const f = e.target.files[0];
-    if (!f || running()) return;
+    if (!f || loading || running()) return;
     if (f.size > 38_000_000) {
         $('job').textContent = 'File exceeds the 38 MB simulator job limit.';
         return;
     }
     loading = true;
+    loadError = '';
     render();
     try {
         const selected = { name: f.name, text: await f.text() };
-        await saveProgram(selected);
-        sessionStorage.removeItem('astricut.lineResume');
-        setFile(selected);
+        await setFile(selected, true);
         sessionStorage.removeItem('astricut.finished');
         draw();
     } catch (err) {
-        log('Could not save the selected program: ' + err.message);
+        loadError = 'Could not load ' + f.name;
+        log(loadError + ': ' + err.message);
     } finally {
         loading = false;
         render();
@@ -1118,7 +1104,7 @@ $('line-resume').onclick = async () => {
     if (linePlan().error || !(await ask('Resume at line ' + (index + 1) + ' in ' + wcs +
         '? Confirm the tool, work zero and clear travel above the approach point.'))) return;
     if (selected !== index || file !== before) return;
-    resolved = resolveLine(source, index, modal.wcs);
+    resolved = resolveLine(source, index, modal.wcs, lookup);
     const plan = linePlan();
     if (plan.error || origin !== JSON.stringify(status.wco) || wcs !== modal.wcs) return;
     startSource(index, plan.lines);
@@ -1786,7 +1772,7 @@ $('clear').onclick = () => {
     $('log').textContent = logged = '';
 };
 const typing = (target) =>
-    target.closest?.('input, select, textarea, [contenteditable]');
+    target.closest?.('input, select, textarea, #program-lines, [contenteditable]');
 // Opening Settings moves the focus into it. Only the jog mode and speed keys work there.
 const inSettings = (target, action) => target.closest?.('#settings') && !/^jog-(mode|speed)/.test(action);
 window.addEventListener('keydown', (e) => {
@@ -1837,15 +1823,18 @@ document.addEventListener('visibilitychange', () => {
 });
 renderDimensions();
 loadProgram()
-    .then((stored) => {
-        setFile(stored);
+    .then(async (stored) => {
+        await setFile(stored);
         const saved = JSON.parse(sessionStorage.getItem('astricut.lineResume') || 'null');
         if (saved && stored?.name === saved[0] && Number.isInteger(saved[1]) &&
             saved[1] >= 0 && saved[1] < source.length && Number.isInteger(saved[2]) && saved[2] > 0 && saved[2] < 32)
             mapJob(saved[1], saved[2]);
         draw();
     })
-    .catch((err) => log('Could not restore the program: ' + err.message))
+    .catch((err) => {
+        loadError = 'Could not restore the program';
+        log(loadError + ': ' + err.message);
+    })
     .finally(() => {
         loading = false;
         render();
