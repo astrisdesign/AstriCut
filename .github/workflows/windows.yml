@@ -21,6 +21,7 @@ jobs:
         if: github.ref_type == 'tag'
         run: node -e "const assert = require('node:assert/strict'); for (const file of ['./package.json', './src/package.json']) assert.equal('v' + require(file).version, process.env.GITHUB_REF_NAME)"
       - run: ./build.cmd -Zip
+      - run: node --test bench/relay.test.cjs
       - run: git diff --exit-code -- package.json yarn.lock bench/package.json bench/package-lock.json
       - shell: pwsh
         run: |

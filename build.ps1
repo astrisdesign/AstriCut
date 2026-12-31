@@ -54,6 +54,7 @@ if ($Dev) { node bench/dev.mjs; exit $LASTEXITCODE }
 Invoke-Step 'Build' { npm run build --silent }
 Invoke-Step 'Package' { node node_modules/electron-builder/cli.js --config bench/windows-builder.cjs --win dir --x64 --publish never }
 $app = Join-Path $PSScriptRoot 'desktop-dist\win-unpacked'
+Invoke-Step 'Package USB relay' { node bench/package-relay.cjs $app }
 $info = @{ version = (Get-Content package.json -Raw | ConvertFrom-Json).version; sha = "$(git rev-parse HEAD)"; modified = [bool](git status --porcelain) }
 $info | ConvertTo-Json | Set-Content "$app\build-info.json"
 if ($Zip) { Invoke-Step 'Archive' {
@@ -64,7 +65,7 @@ if ($Zip) { Invoke-Step 'Archive' {
 } }
 if ($Test) {
     Invoke-Step 'Unit tests' {
-        node --test bench/jog.test.mjs bench/program-checks.test.mjs emulator/grblsim.test.mjs
+        node --test bench/relay.test.cjs bench/jog.test.mjs bench/program-checks.test.mjs emulator/grblsim.test.mjs
         if (-not $LASTEXITCODE) { node node_modules/jest/bin/jest.js --config jest.config.js }
     }
     Invoke-Step 'Packaged simulator cases' {
