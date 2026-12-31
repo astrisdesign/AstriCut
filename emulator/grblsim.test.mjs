@@ -326,3 +326,93 @@ test('AstriCut\'s simulator is this machine: starts unlocked, trips the measured
   assert.ok(near(c.parse(await c.status()).z, -144.863));
   c.end(); await sim.close();
 });
+
+// Position samples while a line runs, in work coordinates from the start point.
+async function traceLine(c, sim, line) {
+  const at = { ...sim.machine.pos }, seen = [];
+  const timer = setInterval(() => { const p = sim.machine.pos; seen.push({ x: p.x - at.x, y: p.y - at.y, z: p.z - at.z }); }, 5);
+  assert.strictEqual(await c.cmd(line), 'ok');
+  await c.idle();
+  clearInterval(timer);
+  const p = sim.machine.pos;
+  return { seen, end: { x: p.x - at.x, y: p.y - at.y, z: p.z - at.z } };
+}
+test('arcs follow the circle, in the commanded direction, within the arc tolerance', async () => {
+  const { sim, c, done } = await boot({ speed: 1 });
+  await c.cmd('G53 G0 X-40 Y-40 Z-20'); await c.idle();
+  await c.cmd('G91');
+  // line, centre and radius in the arc plane, which side of the centre the path must reach, end point
+  const cases = [
+    ['G2 X10 Y10 I10 J0 F2000', 'xy', [10, 0], 10, (p) => p.y > p.x - 0.01, [10, 10, 0]],
+    ['G3 X10 Y10 I0 J10 F2000', 'xy', [0, 10], 10, (p) => p.y < p.x + 0.01, [10, 10, 0]],
+    ['G3 X10 Y10 R10 F2000', 'xy', [0, 10], 10, (p) => p.y < p.x + 0.01, [10, 10, 0]],
+    ['G2 X10 Y10 R-10 F3000', 'xy', [0, 10], 10, (p) => p.x < 0.01 || p.y > 9.9, [10, 10, 0]],
+    ['G2 X0 Y0 Z-4 I5 F2000', 'xy', [5, 0], 5, () => true, [0, 0, -4]],
+    ['G18 G2 X10 Z10 I10 K0 F2000', 'zx', [0, 10], 10, (p) => p.x > p.z - 0.01, [10, 0, 10]],
+    ['G19 G3 Y5 Z5 J0 K5 F1000', 'yz', [0, 5], 5, (p) => p.z < p.y + 0.01, [0, 5, 5]],
+  ];
+  for (const [line, [a, b], [ca, cb], r, side, end] of cases) {
+    // Grbl rounds the chord count down, so the error can pass $12 = 0.002 mm slightly.
+    const t = await traceLine(c, sim, line);
+    assert.ok(t.seen.length > 20, line);
+    for (const p of t.seen) {
+      const miss = r - Math.hypot(p[a] - ca, p[b] - cb);
+      assert.ok(miss > -1e-6 && miss < 0.0023, `${line}: ${miss} mm inside the circle at ${JSON.stringify(p)}`);
+      assert.ok(side(p), `${line}: wrong way round at ${JSON.stringify(p)}`);
+    }
+    assert.deepStrictEqual(['x', 'y', 'z'].map((q) => +t.end[q].toFixed(3) + 0), end, line);
+  }
+  await done();
+});
+test('a full circle takes its real time and a feed hold stops on it', async () => {
+  const { c, sim, done } = await boot({ speed: 1 });
+  await c.cmd('G53 G0 X-40 Y-40'); await c.idle();
+  const x = sim.machine.pos.x, y = sim.machine.pos.y;
+  await c.cmd('G91');
+  const t0 = Date.now();
+  c.write('G2 X0 Y0 I10 F3000\n'); await pause(400); // 62.83 mm at 50 mm/s: 1.26 s
+  c.write('!'); await pause(200);
+  assert.match(await c.status(), /^<Hold:0\|/);
+  const p = { ...sim.machine.pos };
+  assert.ok(near(Math.hypot(p.x - x - 10, p.y - y), 10, 0.0023));
+  assert.ok(p.y > y + 5 || p.x > x + 10, 'clockwise from the left side goes up first');
+  await pause(100); assert.deepStrictEqual(sim.machine.pos, p);
+  assert.ok(!c.lines.includes('ok'), 'the last chords are not planned yet');
+  const t1 = Date.now(); c.write('~'); await c.wait(/^ok$/); await c.idle();
+  const ms = 400 + Date.now() - t1;
+  assert.ok(ms > 1100 && ms < 1700, `${ms} ms`);
+  await done();
+});
+test('an arc fills the planner with its chords and holds back its ok until the last one fits', async () => {
+  const { c, sim, done } = await boot({ speed: 1 });
+  await c.cmd('G53 G0 X-40 Y-40'); await c.idle();
+  await c.cmd('G91');
+  let acked = false;
+  const reply = c.cmd('G2 X0 Y0 I10 F3000').then((r) => { acked = true; return r; });
+  await pause(100);
+  assert.strictEqual(acked, false);
+  assert.match(await c.status(), /\|Bf:0,/);
+  assert.strictEqual(await reply, 'ok');
+  assert.match(await c.status(), /^<Run\|/);
+  // A reset while the ok is still held back must not send it later.
+  await c.idle(); c.write('G2 X0 Y0 I10 F3000\n'); await pause(100);
+  c.lines.length = 0; c.write('\x18');
+  await c.wait(/^Grbl/); await pause(200);
+  assert.ok(!c.lines.includes('ok'));
+  assert.strictEqual(sim.machine.sync, false);
+  await done();
+});
+test('bad arcs get Grbl\'s error codes and do not move', async () => {
+  const { c, sim, done } = await boot();
+  await c.cmd('G53 G0 X-600 Y-600'); await c.idle();
+  await c.cmd('G91');
+  const before = { ...sim.machine.pos };
+  for (const [line, reply] of [
+    ['G2 X10 Y10 I10', 'error:22'], ['G2 I10 F1000', 'error:26'], ['G2 Z-5 I10 F1000', 'error:27'],
+    ['G2 X10 Y10 I9 F1000', 'error:33'], ['G2 X0 Y0 R5 F1000', 'error:33'], ['G2 X10 Y10 R5 F1000', 'error:34'],
+    ['G2 X10 Y10 F1000', 'error:35'],
+  ]) assert.strictEqual(await c.cmd(line), reply, line);
+  await c.idle();
+  assert.deepStrictEqual(sim.machine.pos, before);
+  await done();
+});

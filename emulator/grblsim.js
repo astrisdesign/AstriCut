@@ -99,7 +99,7 @@ function createSim(options = {}) {
       wcs: { 54: zero(), 55: zero(), 56: zero(), 57: zero(), 58: zero(), 59: zero() },
       g28: zero(), g30: zero(), g92: zero(), tlo: 0, prb: { ...zero(), ok: 0 },
       modal: { motion: 'G0', wcs: 54, plane: 'G17', units: 'G21', dist: 'G90', feedMode: 'G94', spindle: 'M5', coolant: 'M9' },
-      feed: 0, sp: 0, tool: 0, bit: 0, check: false, sync: false, pressed: false, holdPin: false,
+      feed: 0, sp: 0, tool: 0, bit: 0, check: false, sync: false, arcWait: false, pressed: false, holdPin: false,
       ov: { feed: 100, rapid: 100, spindle: 100 }, queue: [], cur: null, brake: null, spStop: false, homeQuery: false, rptCount: 0, lastWco: '', lastOv: '',
     };
   }
@@ -140,7 +140,7 @@ function createSim(options = {}) {
     const p = m.pos, w = wco();
     if (S(10) & 1) s += `|MPos:${r3(p.x)},${r3(p.y)},${r3(p.z)}`;
     else s += `|WPos:${r3(p.x - w.x)},${r3(p.y - w.y)},${r3(p.z - w.z)}`;
-    if (S(10) & 2) s += `|Bf:${Math.max(0, PLANNER - m.queue.length - (m.cur ? 1 : 0))},${Math.max(0, RX_BUF - pendingBytes())}`;
+    if (S(10) & 2) s += `|Bf:${Math.max(0, PLANNER - queued() - (m.cur ? 1 : 0))},${Math.max(0, RX_BUF - pendingBytes())}`;
     if (m.cur?.number) s += '|Ln:' + m.cur.number;
     const rate = m.brake ? Math.round(m.cur.rate * (1 - m.brake.t / m.brake.dur))
       : m.cur && m.cur.kind !== 'dwell' && m.state !== 'Hold' ? Math.round(m.cur.rate) : 0;
@@ -158,7 +158,7 @@ function createSim(options = {}) {
   }
   function alarm(code, why) {
     note(`ALARM:${code} (${why})`);
-    m.queue = []; m.cur = null; m.brake = null; m.state = 'Alarm'; m.sync = false;
+    m.queue = []; m.cur = null; m.brake = null; m.state = 'Alarm'; m.sync = m.arcWait = false;
     if (code === 1 || code === 2 || code === 3) m.homed = false;
     m.halted = code === 1; // after a hard limit Grbl runs no line until a reset
     send(`ALARM:${code}`);
@@ -172,6 +172,20 @@ function createSim(options = {}) {
     return t;
   }
   const busy = () => !!m.cur || m.queue.length > 0;
+  // Planner blocks: Grbl plans an arc as one block per chord. `queued` leaves out the block in motion.
+  const blocks = (seg) => (seg.path ? seg.path.length - seg.i : 1);
+  const queued = () => m.queue.reduce((n, seg) => n + blocks(seg), m.cur ? blocks(m.cur) - 1 : 0);
+  // Put the machine at fraction k of a move: along the chords of an arc, or straight.
+  function moveTo(c, k) {
+    let { from, to } = c;
+    if (c.path) {
+      const s = k * c.path.at(-1).s;
+      while (c.i < c.path.length - 1 && c.path[c.i].s < s) c.i++;
+      to = c.path[c.i]; from = c.i ? c.path[c.i - 1] : { ...c.from, s: 0 };
+      k = to.s > from.s ? (s - from.s) / (to.s - from.s) : 1;
+    }
+    for (const a of AX) m.pos[a] = from[a] + (to[a] - from[a]) * k;
+  }
   function enqueue(seg) { m.queue.push(seg); if (!['Hold', 'Alarm', 'Sleep', 'Door'].includes(m.state)) startNext(); }
   function startNext() {
     if (m.cur || !m.queue.length) return;
@@ -181,11 +195,11 @@ function createSim(options = {}) {
     if (seg.kind === 'dwell') { seg.dur = seg.secs; seg.rate = 0; }
     else {
       const d = { x: seg.to.x - m.pos.x, y: seg.to.y - m.pos.y, z: seg.to.z - m.pos.z };
-      const dist = Math.hypot(d.x, d.y, d.z);
+      const dist = seg.path ? seg.path.at(-1).s : Math.hypot(d.x, d.y, d.z);
       if (seg.kind === 'rapid') { seg.dur = maxRapid(d) / (m.ov.rapid / 100); seg.rate = seg.dur ? dist / seg.dur * 60 : 0; }
       else {
         // Grbl limits every axis to its maximum rate ($110-$112), whatever F asks for.
-        const f = Math.min(seg.feed * (seg.jog || seg.probe ? 1 : m.ov.feed / 100), seg.home || !dist ? Infinity : dist / maxRapid(d) * 60);
+        const f = Math.min(seg.feed * (seg.jog || seg.probe ? 1 : m.ov.feed / 100), seg.home || !dist ? Infinity : seg.path ? seg.maxFeed : dist / maxRapid(d) * 60);
         seg.rate = f; seg.dur = f > 0 ? dist / (f / 60) : 0;
       }
     }
@@ -201,17 +215,17 @@ function createSim(options = {}) {
     const c = m.cur;
     if (m.brake) return;
     if (!c || c.kind === 'dwell' || c.probe || !(c.dur > 0)) { after(); return; }
-    const d = AX.map((a) => Math.abs(c.to[a] - c.from[a])), dist = Math.hypot(...d), v = c.rate / 60;
-    const accel = Math.min(...d.map((x, i) => (x ? S(120 + i) * dist / x : Infinity)));
+    const d = AX.map((a) => Math.abs(c.to[a] - c.from[a])), dist = c.path ? c.path.at(-1).s : Math.hypot(...d), v = c.rate / 60;
+    const accel = c.path ? Math.min(S(120), S(121), S(122)) : Math.min(...d.map((x, i) => (x ? S(120 + i) * dist / x : Infinity)));
     const k0 = Math.min(1, c.t / c.dur), stop = Math.min(v * v / (2 * accel), (1 - k0) * dist);
     if (!(stop > 0)) { after(); return; }
     m.brake = { k0, k1: k0 + stop / dist, t: 0, dur: 2 * stop / v, after };
   }
   function brakeTick() {
     const b = m.brake, c = m.cur;
-    b.t = Math.min(b.dur, b.t + (TICK / 1000) * speedOf(c));
+    b.t = Math.min(b.dur, b.t + dt * speedOf(c));
     const u = b.t / b.dur, k = b.k0 + (b.k1 - b.k0) * (2 * u - u * u);
-    for (const a of AX) m.pos[a] = c.from[a] + (c.to[a] - c.from[a]) * k;
+    moveTo(c, k);
     c.t = k * c.dur;
     updateSwitch();
     if (u >= 1) { m.brake = null; b.after(); }
@@ -220,15 +234,19 @@ function createSim(options = {}) {
     brake(() => { m.queue = m.queue.filter((s) => !s.jog); m.cur = null; m.state = 'Idle'; note('jog cancelled'); });
   }
   function settle() { if (!m.cur && !m.queue.length && ['Run', 'Jog', 'Home'].includes(m.state)) m.state = m.check ? 'Check' : 'Idle'; }
+  // Windows fires a 20 ms timer about every 32 ms, so moves advance by the time that really passed.
+  let ticked = performance.now(), dt = 0;
   function tick() {
+    const now = performance.now();
+    dt = Math.min(0.1, (now - ticked) / 1000); ticked = now;
     if (m.brake) { brakeTick(); processPending(); return; }
     if (['Hold', 'Alarm', 'Sleep', 'Door'].includes(m.state)) { processPending(); return; }
     startNext();
     const c = m.cur;
     if (c) {
-      c.t += (TICK / 1000) * speedOf(c);
+      c.t += dt * speedOf(c);
       const k = c.dur > 0 ? Math.min(1, c.t / c.dur) : 1;
-      if (c.kind !== 'dwell') for (const a of AX) m.pos[a] = c.from[a] + (c.to[a] - c.from[a]) * k;
+      if (c.kind !== 'dwell') moveTo(c, k);
       let tripped = false;
       if (c.probe && !c.decel) tripped = probeCheck(c);
       else updateSwitch();
@@ -299,6 +317,45 @@ function createSim(options = {}) {
   }
   const unsupported = (line, why) => { note(`UNSUPPORTED (${why}) in: ${line}`); ev.emit('unsupported', { line, why }); return 'error:20'; };
   function lastTarget() { for (let i = m.queue.length - 1; i >= 0; i--) if (m.queue[i].to) return m.queue[i].to; return m.cur && m.cur.to ? m.cur.to : m.pos; }
+  // Grbl 1.1 gc_execute_line and mc_arc: the chords of an arc, each with its distance along the path, or an error.
+  function arc(v, from, to, cw, uf) {
+    const [a, b] = { G17: ['x', 'y'], G18: ['z', 'x'], G19: ['y', 'z'] }[m.modal.plane];
+    const lin = AX.find((q) => q !== a && q !== b), word = { x: 'I', y: 'J', z: 'K' };
+    if (v[a.toUpperCase()] === undefined && v[b.toUpperCase()] === undefined) return { err: 'error:27' };
+    const x = to[a] - from[a], y = to[b] - from[b];
+    let i, j, radius;
+    if (v.R !== undefined) {
+      if (AX.every((q) => to[q] === from[q])) return { err: 'error:33' };
+      radius = v.R * uf;
+      const h2 = 4 * radius * radius - x * x - y * y;
+      if (h2 < 0) return { err: 'error:34' };
+      const h = Math.sqrt(h2) / Math.hypot(x, y) * (cw ? -1 : 1) * (radius < 0 ? -1 : 1);
+      i = 0.5 * (x - y * h); j = 0.5 * (y + x * h); radius = Math.abs(radius);
+    } else {
+      if (v[word[a]] === undefined && v[word[b]] === undefined) return { err: 'error:35' };
+      i = (v[word[a]] ?? 0) * uf; j = (v[word[b]] ?? 0) * uf;
+      radius = Math.hypot(i, j);
+      const dr = Math.abs(Math.hypot(x - i, y - j) - radius);
+      if (dr > 0.5 || (dr > 0.005 && dr > 0.001 * radius)) return { err: 'error:33' };
+    }
+    let turn = Math.atan2(-i * (y - j) + j * (x - i), -i * (x - i) - j * (y - j));
+    if (cw) { if (turn >= -5e-7) turn -= 2 * Math.PI; } else if (turn <= 5e-7) turn += 2 * Math.PI;
+    const n = Math.max(1, Math.floor(Math.abs(0.5 * turn * radius) / Math.sqrt(S(12) * (2 * radius - S(12)))) || 0);
+    const path = [];
+    let at = from, s = 0, maxFeed = Infinity;
+    for (let k = 1; k <= n; k++) {
+      const t = turn * k / n, p = { ...to };
+      if (k < n) {
+        p[a] = from[a] + i - i * Math.cos(t) + j * Math.sin(t);
+        p[b] = from[b] + j - i * Math.sin(t) - j * Math.cos(t);
+        p[lin] = from[lin] + (to[lin] - from[lin]) * k / n;
+      }
+      const d = { x: p.x - at.x, y: p.y - at.y, z: p.z - at.z }, len = Math.hypot(d.x, d.y, d.z);
+      if (len) maxFeed = Math.min(maxFeed, len / maxRapid(d) * 60);
+      s += len; path.push({ ...p, s }); at = p;
+    }
+    return { path, maxFeed };
+  }
   // Returns 'ok' | 'error:N' | null (reply comes later)
   function gcode(line, jog = false) {
     const parsed = parseWords(line);
@@ -408,7 +465,7 @@ function createSim(options = {}) {
       return 'ok';
     }
     if (motion) m.modal.motion = motion;
-    if (!hasAxis) return 'ok';
+    if (!hasAxis) return motion === 'G2' || motion === 'G3' ? 'error:26' : 'ok';
     const mo = m.modal.motion;
     if (mo === 'G80') return 'error:20';
     if (!softLimitOk(target)) { alarm(2, 'soft limit'); return 'ok'; }
@@ -416,7 +473,16 @@ function createSim(options = {}) {
     if (mo === 'G0') { enqueue({ kind: 'rapid', to: target, number: v.N }); return 'ok'; }
     const feed = v.F !== undefined ? v.F * uf : m.feed;
     if (!feed) return 'error:22';
-    if (mo === 'G2' || mo === 'G3') note(`arc ${line} moves straight to its endpoint (arcs not interpolated)`);
+    if (mo === 'G2' || mo === 'G3') {
+      const { err, path, maxFeed } = arc(v, lastTarget(), target, mo === 'G2', uf);
+      if (err) { note(`${err}: arc ${line}`); return err; }
+      if (!path.every(softLimitOk)) { alarm(2, 'soft limit'); return 'ok'; }
+      enqueue({ kind: 'feed', to: target, feed, number: v.N, path, maxFeed, i: 0 });
+      // Grbl replies once the last chord is in the planner, so a long arc holds back its ok.
+      if (queued() <= PLANNER) return 'ok';
+      m.sync = m.arcWait = true;
+      return null;
+    }
     if (mo.startsWith('G38')) {
       // Reached only after the planner drained (needsSync), as Grbl's mc_probe_cycle does.
       updateSwitch();
@@ -538,10 +604,11 @@ function createSim(options = {}) {
     if (res) send(res);
   }
   function processPending() {
+    if (m.arcWait && queued() <= PLANNER) { m.sync = m.arcWait = false; send('ok'); }
     while (pending.length && !m.sync && !m.halted) {
       const line = pending[0];
       if (/^\$J=/i.test(line) && Date.now() < jogAt) break;
-      if (m.queue.length >= PLANNER && !/^\$/.test(line)) break;
+      if (queued() >= PLANNER && !/^\$/.test(line)) break;
       if (needsSync(line) && busy() && m.state !== 'Alarm') break;
       pending.shift();
       handleLine(line);
@@ -556,7 +623,7 @@ function createSim(options = {}) {
   }
   function softReset(banner = true) {
     const homing = m.state === 'Home', moving = m.brake || (busy() && m.state !== 'Hold');
-    m.queue = []; m.cur = null; m.brake = null; m.spStop = false; pending = []; m.sync = m.halted = m.probed = false;
+    m.queue = []; m.cur = null; m.brake = null; m.spStop = false; pending = []; m.sync = m.arcWait = m.halted = m.probed = false;
     m.modal.spindle = 'M5'; m.modal.coolant = 'M9';
     Object.assign(m.modal, { motion: 'G0', wcs: 54, plane: 'G17', units: 'G21', dist: 'G90', feedMode: 'G94' });
     m.feed = m.sp = m.tool = 0;
