@@ -535,9 +535,15 @@ export async function spindleCase(page, sim) {
     await until(() => wrote('S12000 M3') === 2, 'started again');
     await page.keyboard.press('Space');
     await until(() => wrote('M5') === 2, 'Space at once stops the spindle');
+    // A report from before M5 can still turn the button On for a moment, and a click then sends M5 again.
+    // Wait for two reports from after it.
+    await until(() => sim.trace.acked.filter((l) => l === 'M5').length === 2, 'M5 accepted');
+    const reports = sim.trace.states.length;
+    await until(() => sim.trace.states.length >= reports + 2, 'reports after M5');
     await spindle('Off');
     await settled();
     await toggle.click();
+    await until(() => wrote('S12000 M3') === 3, 'button starts the spindle');
     await spindle('On');
     const offs = wrote('M5');
     await rpm.fill('15000');
@@ -601,7 +607,13 @@ export async function spindleCase(page, sim) {
     await until(() => bytes(126) === 1 && moves() > paused, 'job continues');
     // Stop holds first, so the position survives and nothing is locked.
     const holds = bytes(33);
-    await page.locator('#stop').click();
+    // Clicked from inside the page: with several windows open, drawn frames and mouse input can come seconds late.
+    assert(await page.locator('#stop').evaluate((button) => {
+        const box = button.getBoundingClientRect();
+        const onTop = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === button;
+        if (onTop && !button.disabled) button.click();
+        return onTop && !button.disabled;
+    }), 'Stop can be clicked');
     await until(() => bytes(24) === 1, 'reset');
     assert.equal(bytes(33), holds + 1);
     await until(async () => (await machine()) === 'Idle', 'idle after Stop');
