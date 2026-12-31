@@ -297,7 +297,8 @@ export async function setupCase(page, sim, sensor, machineFile) {
     for (const key of ['PageDown', 'PageUp', 'PageDown', 'PageUp']) {
         const sent = jogs();
         await page.keyboard.down(key);
-        await page.waitForTimeout(450);
+        // Down for longer than up: within 0.02 mm of the limit the app rightly sends no jog.
+        await page.waitForTimeout(key === 'PageDown' ? 700 : 450);
         await sim.refresh?.();
         assert.equal(jogs(), sent + 1, key + ' starts while it is held');
         await page.keyboard.up(key);
@@ -364,7 +365,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
     );
     await page.locator('#wcs').selectOption('G54');
     await click('[data-jog="X−"]');
-    await waitText('position', 'X -4.040');
+    await waitText('position', 'X -4.037'); // 2.540 mm, on the nearest step
     const jogged = sim.trace.lines.length;
     await measure('update');
     // The note still reads "Work Z updated" from the last cycle until this one starts.

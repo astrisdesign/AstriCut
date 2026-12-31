@@ -444,7 +444,8 @@ export async function keyCase(page, sim) {
         await page.locator('#ask').waitFor();
         await page.keyboard.press('Enter');
         await until(() => wrote(line) === 1, line);
-        await until(async () => (await page.locator('#w' + axis).inputValue()) === '0.000', axis + ' reads zero');
+        // Grbl zeroes at the programmed position. The machine stands on the nearest step, up to 0.00625 mm away.
+        await until(async () => Math.abs(await page.locator('#w' + axis).inputValue()) <= 0.007, axis + ' reads zero');
     }
     // Typing is not a command.
     await page.locator('#command').fill('');

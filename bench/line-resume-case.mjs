@@ -34,12 +34,15 @@ export async function lineResumeCase(page, sim, abort) {
     await shot('controller-traffic');
     for (const [width, height] of [[800, 630], [561, 630], [540, 410], [1440, 960]]) {
         await page.setViewportSize({ width, height });
-        const [traffic, program, clear, gear, body] = await Promise.all(
-            [trafficTab, programTab, page.locator('#clear'), page.locator('#traffic .cog'),
-                page.locator('#traffic-body')].map(el => el.boundingBox()));
+        // One call, so that all five come from the same layout.
+        const [traffic, program, clear, gear, body] = await page.evaluate(() =>
+            ['#traffic-tab', '#program-tab', '#clear', '#traffic .cog', '#traffic-body'].map(id => {
+                const { x, y, width, height } = document.querySelector(id).getBoundingClientRect();
+                return { x, y, width, height };
+            }));
         assert(traffic.x + traffic.width <= program.x + 1);
         assert(program.x + program.width <= clear.x && clear.x + clear.width <= gear.x, JSON.stringify({width, traffic, program, clear, gear}));
-        assert(traffic.y + traffic.height <= body.y + 1, 'tabs fit in the disclosure header');
+        assert(traffic.y + traffic.height <= body.y + 1, 'tabs fit in the disclosure header ' + JSON.stringify({width, traffic, body}));
     }
     await trafficTab.press('ArrowRight');
     assert.equal(await programTab.getAttribute('aria-selected'), 'true');

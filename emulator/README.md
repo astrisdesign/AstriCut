@@ -60,14 +60,27 @@ From a log of AstriCut driving the machine, 2026-12-28:
 - `FS` shows the spindle speed after the override, capped at `$30`. `A:S` follows `Ov` while the spindle is on.
 - `$I` reports `1.1h.20190830` and `VN2,14,128`.
 
+Measured in the middle of the travel, 2026-12-31, by running the same moves on the machine and here:
+- **Motion** follows Grbl's planner: acceleration `$120`-`$122`, corner speed from the junction deviation `$11`, and a look-ahead of 14 blocks. Test moves from 1 mm to 100 mm, squares and zigzags take the machine's time within 45 ms. The first drag knife job (448 lines with arcs) took 200.6 s on both.
+- **Dense programs:** Grbl needs about 2.0 ms plus 0.067 ms per character for a line, and a reply and its answer take about 6 ms over USB. A program of 30,000 short moves ran at 245 lines a second on the machine and runs at about 240 here. Shorter tests of this kind came within 11%.
+- **Arcs:** 145 positions reported by the machine on `G2` arcs lie within 0.012 mm of the path here.
+- **Homing** takes 1.90 s, plus the Z distance, plus the longer of the X and Y distances, at `$25`.
+- **Stopping:** a feed hold or a jog cancel starts to slow the machine down about 35 ms late, because Grbl has that much motion prepared.
+- **A hold** also works at rest (`Hold:0`). Lines sent during a hold, `$G` included, get their replies after the resume.
+- **`M0`, `M30` and a changed work system** wait for the motion before them. The `ok` for `M0` comes after the resume, the one for `M30` after `[MSG:Pgm End]`.
+- **A dwell** reports `Idle`.
+- **During a jog** a program line gets `error:9`.
+- **Overrides:** the same override byte sent again at once counts once. Five -10% bytes together gave 90%.
+- **Positions** are whole steps (0.0125 mm in X and Y, 0.00625 mm in Z). `G10 L20` uses the exact programmed target, so an axis can read up to half a step from zero right after it is zeroed.
+
 Grbl 1.1 behaviour:
-- G38.x, G10, G28.1, G30.1 and `$n=` wait for the planner to empty, so the probe-state check sees the position after any queued retract. Probing toward a closed switch (or away from an open one) raises `ALARM:4`, no contact raises `ALARM:5`.
+- G38.x, G10, G28.1, G30.1, G92, G43.1, `$n=` and a changed spindle or coolant state wait for the planner to empty, so the probe-state check sees the position after any queued retract. Probing toward a closed switch (or away from an open one) raises `ALARM:4`, no contact raises `ALARM:5`.
 - Zero Z (`G10 L20`) uses the position after queued motion.
 - `G4` replies `ok` only after queued motion and the dwell (Grbl `mc_dwell`). The dwell runs in real time regardless of `--speed`. gSender stores its Fixed Tool Sensor reference from the status report it gets during `G4 P0.3`.
 - `M6` reaching the controller returns `error:20`; the sender must intercept it. `T` words are stored only. The physical bit changes only through the `bit` control or `--tools`.
 - Unsupported G/M codes and words return `error:20` and are logged as `UNSUPPORTED`. `%` returns `error:1`. Units (`G20`/`G21`) persist across programs as in Grbl, until a reset.
 - Every axis is limited to its maximum rate (`$110`-`$112`).
-- **Arcs** (`G2`/`G3` with `IJK` or `R`, in `G17`-`G19`, helical or full circle) run as chords within `$12` of the arc, one planner block each, as in Grbl's `mc_arc`. The `ok` comes when the last chord is in the planner. Bad arcs get Grbl's `error:26`, `27`, `33`, `34` and `35`. Checked against Grbl's source, not compared with the machine. One simplification: if a chord hits an axis limit, the whole arc slows down.
+- **Arcs** (`G2`/`G3` with `IJK` or `R`, in `G17`-`G19`, helical or full circle) run as chords within `$12` of the arc, one planner block each, as in Grbl's `mc_arc`. The `ok` comes when the last chord is in the planner. Bad arcs get Grbl's `error:26`, `27`, `33`, `34` and `35`. The error codes are from Grbl's source, not compared with the machine.
 - The spindle stop override (`0x9E`) turns the spindle off and on in `Hold:0`. Turning it on again sends `[MSG:Restoring spindle]` (3 of 3 on the machine, 2026-12-29).
 
-Not simulated: arc errors in check mode, acceleration at the start of a move or between moves, real homing time (2 to 39 s on the machine, depending on the distance), spindle spin-up, limit switches, door, EEPROM persistence across restarts. After an injected `ALARM:1` lines wait for a reset, as in Grbl, but status reports continue.
+Not simulated: arc errors in check mode, spindle spin-up, the 9 ms before a status report arrives over USB, the speed-up and slow-down within homing, conflicting words in one line (Grbl's `error:21` and `error:24`, for example), limit switches, door, EEPROM persistence across restarts. After an injected `ALARM:1` lines wait for a reset, as in Grbl, but status reports continue.
