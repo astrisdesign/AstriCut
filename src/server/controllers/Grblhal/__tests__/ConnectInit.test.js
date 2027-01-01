@@ -215,6 +215,60 @@ describe('GrblController connect-time init', () => {
         return { controller, conn };
     };
 
+    const overrides = (feed, spindle = 100) => GRBL_IDLE.replace('>', `|Ov:${feed},100,${spindle}>`);
+    const steps = (conn) => conn.writes.filter((w) => /^[\x90-\x9d]$/.test(w));
+
+    it('ignores an outstanding poll and cached Ov, then times out without guessing', () => {
+        const { controller, conn } = open([overrides(137)]);
+        controller.emit = jest.fn();
+        controller.queryStatusReport();
+        jest.advanceTimersByTime(10);
+        controller.command('feedOverride', 10);
+        controller.runner.parse(overrides(10));
+        jest.advanceTimersByTime(100);
+        controller.runner.parse(GRBL_IDLE);
+        jest.advanceTimersByTime(5000);
+        expect(steps(conn)).toEqual([]);
+        expect(controller.emit).toHaveBeenCalledWith('override:result', 'feed', false);
+        expect(controller.overrides).toEqual({});
+    });
+
+    it('bounds corrections and keeps the actual feed for time estimates', () => {
+        const { controller, conn } = open([GRBL_IDLE]);
+        controller.emit = jest.fn();
+        controller.command('feedOverride', 10);
+        for (let i = 0; i < 5; i++) {
+            jest.advanceTimersByTime(125);
+            controller.runner.parse(overrides(20));
+        }
+        expect(steps(conn)).toEqual(['\x92', '\x92', '\x92']);
+        expect(controller.sender.state.ovF).toBe(20);
+        expect(controller.emit).toHaveBeenCalledWith('override:result', 'feed', false);
+        expect(controller.overrides).toEqual({});
+    });
+
+    it('replaces an unfinished pass from fresh feedback and cancels steps at reset', () => {
+        const { controller, conn } = open([GRBL_IDLE]);
+        controller.emit = jest.fn();
+        controller.command('spindleOverride', 180);
+        jest.advanceTimersByTime(100);
+        controller.runner.parse(overrides(100));
+        jest.advanceTimersByTime(50);
+        controller.command('spindleOverride', 100);
+        jest.advanceTimersByTime(100);
+        controller.runner.parse(overrides(100, 110));
+        jest.advanceTimersByTime(100);
+        controller.runner.parse(overrides(100));
+        expect(steps(conn)).toEqual(['\x9a', '\x9a', '\x99']);
+        expect(controller.emit).toHaveBeenCalledWith('override:result', 'spindle', true);
+        controller.command('feedOverride', 10);
+        jest.advanceTimersByTime(100);
+        controller.runner.parse(overrides(100));
+        controller.command('reset', { immediate: true });
+        jest.advanceTimersByTime(500);
+        expect(steps(conn)).toHaveLength(3);
+    });
+
     it('sends $$ once from open(), and never a soft reset', async () => {
         const { controller, conn } = open([GRBL_IDLE]);
         await flush(1000);

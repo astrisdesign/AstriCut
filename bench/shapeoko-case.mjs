@@ -98,7 +98,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
     await home();
     await waitText('probe-note', 'Homed');
     assert(sim.trace.lines.includes('$H'));
-    assert(await page.locator('[data-probe=measure]').isEnabled());
+    await page.locator('[data-probe=measure]:enabled').waitFor();
     await page.keyboard.press('4');
     assert.equal(await page.locator('#jog-speed').inputValue(), 'Rapid');
     await page.keyboard.press('j');
@@ -153,6 +153,10 @@ export async function setupCase(page, sim, sensor, machineFile) {
         await override(name).fill(typed);
         await override(name).press('Enter');
         await reports(name, percent);
+        if (name === 'feed' && percent === 10) {
+            // 137 to 10 needs twelve coarse decrements. Grbl combined two of them.
+            assert(sim.trace.realtime.filter((b) => b === 0x92).length >= 13);
+        }
     }
     // Leaving the field applies it, Escape and nonsense do not.
     await override('feed').fill('90');
@@ -208,7 +212,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
     // The cycle ends by itself at the clearance height, off the switch.
     const retracted = async () => {
         assert.match(await page.locator('#position').innerText(), /Z -(1\.500|5\.000) /);
-        assert(await page.locator('[data-probe=measure]').isEnabled());
+        await page.locator('[data-probe=measure]:enabled').waitFor();
         assert(sim.trace.lines.filter((line) => /^G53 G0 Z/.test(line)).at(-1).match(/Z-(1\.5|5)$/));
     };
     const untouched = JSON.stringify([

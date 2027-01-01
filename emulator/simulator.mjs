@@ -21,6 +21,7 @@ export async function simulator({
     let moves = 0;
     const sim = grblsim.createSim({
         speed, jogSpeed, split, locked, quiet: true,
+        coalesceFeed: fault === 'coalesce-feed',
         // Nothing but the BitSetter closes the probe circuit.
         stockZ: -Infinity,
         onLine(line) {
