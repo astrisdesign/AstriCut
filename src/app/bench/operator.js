@@ -98,6 +98,15 @@ let showMachine = false;
 const zeroOf = (axis) => showMachine ? 0 : Number(status.wco?.[axis]);
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 let previewSpan;
+const displayedXYZ = () => AXES.map(axis => $('w' + axis).value);
+$('copy-xyz').onclick = async () => {
+    try {
+        await navigator.clipboard.writeText(displayedXYZ().join(' '));
+    } catch {
+        notice = 'Could not copy XYZ.';
+        render();
+    }
+};
 function renderCoordinates() {
     $('units').textContent = 'Controller ' + (modal.units || '—');
     $('feed-rate').textContent = Number.isFinite(status.feedrate)
@@ -109,6 +118,7 @@ function renderCoordinates() {
                 // Without the work zero, the server's work position is only the machine position.
                 $('w' + axis).value = showMachine ? dim(status.mpos?.[axis]) : status.wco ? dim(status.wpos[axis]) : '—';
     }
+    $('copy-xyz').disabled = !displayedXYZ().every(value => NUMBER.test(value));
     if (status.mpos) $('position').textContent = 'Machine　' +
         ['x','y','z'].map(a => a.toUpperCase() + ' ' + dim(status.mpos[a])).join('  ') + ' ' + unit();
 }

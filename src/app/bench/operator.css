@@ -125,7 +125,7 @@ h2 {
         linear-gradient(90deg, #303030 1px, transparent 1px);
     background-size: 24px 24px;
 }
-svg {
+#canvas svg {
     position: absolute;
     width: 100%;
     height: 100%;
@@ -403,7 +403,8 @@ select {
 }
 /* The axes take their own row so the readouts can be large at every width. */
 .axes {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) 2.8rem;
     flex-basis: 100%;
     gap: 0.45rem;
 }
@@ -416,7 +417,7 @@ select {
     background: #1c2225;
     /* Sized so the longest reading, such as -1237.000 or -48.11024, fits at any bar width,
        also in a fixed-width font wider than Consolas. */
-    font-size: clamp(0.75rem, 5.5cqi - 1rem, 2.4rem);
+    font-size: clamp(0.75rem, 5.5cqi - 1.2rem, 2.4rem);
 }
 .axes .axis label {
     display: flex;
@@ -507,12 +508,15 @@ article {
     container-type: inline-size;
 }
 /* Too narrow for three fields in a row: stack them. */
-@container (max-width: 440px) {
+@container (max-width: 490px) {
     .axes {
-        flex-direction: column;
+        grid-template-columns: minmax(0, 1fr) 2.8rem;
+    }
+    #copy-xyz {
+        grid-area: 1 / 2 / 4 / 3;
     }
     .axis {
-        font-size: 1.6rem;
+        font-size: min(1.6rem, 12cqi - 1.4rem);
     }
 }
 /* Tool offset: an editable field in the DRO style. */
