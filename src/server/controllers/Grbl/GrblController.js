@@ -761,6 +761,7 @@ class GrblController {
 
 		this.runner.on("status", (res) => {
 			this.emit("controller:heartbeat", Boolean(res.pinState?.P));
+			this.readOverrides(res.ov);
 			if (res.activeState === "Hold" && this.workflow.state === WORKFLOW_STATE_RUNNING) {
 				this.workflow.pause();
 			}
@@ -1641,6 +1642,7 @@ class GrblController {
 	// Grbl keeps its position through a reset only while nothing moves.
 	// Slow down first, then reset.
 	stopSafely(immediate = false) {
+		this.clearOverrides();
 		this.clearSpindlePause();
 		if (this.stopTimer && !immediate) {
 			return;
@@ -1731,32 +1733,52 @@ class GrblController {
 		}
 	}
 
-	// Grbl only takes feed and spindle overrides as steps, so walk to the target.
-	// Status reports lag, so within a second of a step count from what was sent.
+	// Grbl can coalesce identical realtime bytes. Start each pass from an
+	// explicit Ov report, including when a new target interrupts a pass.
 	setOverride(type, value) {
 		const target = Math.max(10, Math.min(200, Math.round(value)));
-		const reported = Number(this.state.status?.ov?.[type === "feed" ? 0 : 2]) || 100;
-		const last = this.overrides[type];
-		clearInterval(last?.timer);
-		const walk = Date.now() - last?.at < 1000 ? { current: last.current, at: last.at } : { current: reported };
+		if (!Number.isFinite(target)) return;
+		clearInterval(this.overrides[type]?.timer);
+		const walk = { target, steps: [], passes: 0, after: Date.now(), deadline: Date.now() + 5000 };
 		this.overrides[type] = walk;
-		const step = () => {
-			const diff = target - walk.current;
-			if (diff === 0 || this.isClose()) {
-				clearInterval(walk.timer);
-				return;
+		walk.timer = setInterval(() => {
+			if (this.isClose() || this.jobFault || Date.now() >= walk.deadline) {
+				this.endOverride(type, false);
+			} else if (walk.steps.length) {
+				this.connection.writeImmediate(walk.steps.shift());
+				walk.after = Date.now();
+			} else if (Date.now() - this.actionTime.queryStatusReport >= 50) {
+				// Ov can be absent for 19 consecutive status reports.
+				this.queryStatusReport();
 			}
-			if (target === 100) {
-				this.connection.writeImmediate(type === "feed" ? "\x90" : "\x99");
-				walk.current = 100;
-			} else {
-				this.connection.writeImmediate(calcOverrides(diff, type)[0]);
-				walk.current += Math.sign(diff) * (Math.abs(diff) >= 10 ? 10 : 1);
+		}, 25);
+	}
+
+	readOverrides(ov) {
+		if (!Array.isArray(ov) || ov.length !== 3) return;
+		for (const [type, index] of [["feed", 0], ["spindle", 2]]) {
+			const current = ov[index];
+			if (!Number.isInteger(current) || current < 10 || current > 200) continue;
+			if (type === "feed" && this.sender.state.ovF !== current) this.sender.setOvF(current);
+			const walk = this.overrides[type];
+			// Discard replies to polls already in flight at the last write.
+			if (!walk || walk.steps.length || !this.actionMask.queryStatusReport ||
+				this.actionTime.queryStatusReport <= walk.after || Date.now() >= walk.deadline) continue;
+			if (current === walk.target || walk.passes >= 3) {
+				this.endOverride(type, current === walk.target);
+				continue;
 			}
-			walk.at = Date.now();
-		};
-		walk.timer = setInterval(step, 25);
-		return target;
+			walk.passes++;
+			walk.steps = walk.target === 100
+				? [type === "feed" ? "\x90" : "\x99"]
+				: calcOverrides(walk.target - current, type);
+		}
+	}
+
+	endOverride(type, confirmed) {
+		clearInterval(this.overrides[type].timer);
+		delete this.overrides[type];
+		this.emit("override:result", type, confirmed);
 	}
 
 	// A reset puts every override back to 100%.
@@ -2153,6 +2175,7 @@ class GrblController {
 				this.stopSafely(args[0]?.immediate);
 			},
 			"reset:limit": () => {
+				this.clearOverrides();
 				this.workflow.stop();
 				this.feeder.reset();
 				this.write("\x18"); // ^x
@@ -2164,7 +2187,7 @@ class GrblController {
 			// Feed Overrides
 			// @param {number} value The amount of percentage increase or decrease.
 			feedOverride: () => {
-				this.sender.setOvF(this.setOverride("feed", args[0]));
+				this.setOverride("feed", args[0]);
 			},
 			// Spindle Speed Overrides
 			spindleOverride: () => {

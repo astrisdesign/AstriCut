@@ -716,6 +716,8 @@ function createSim(options = {}) {
     const name = RT_NAMES[b] || ('0x' + b.toString(16));
     log('rx-rt', b === 0x3f ? '?' : name, { hex: '0x' + b.toString(16) });
     // Measured: Grbl keeps one flag for each override, so the same byte sent again at once counts once.
+    // Acceptance fault: keep the first feed decrement flagged through the second.
+    if (o.coalesceFeed && b === 0x92 && flagged[b] !== undefined) { o.coalesceFeed = false; return; }
     if (b >= 0x90 && b <= 0x9d) { if (performance.now() - (flagged[b] ?? -9) < 2) return; flagged[b] = performance.now(); m.replan = true; }
     switch (b) {
       case 0x3f: if (m.state === 'Home') m.homeQuery = true; else statusReport(); break;

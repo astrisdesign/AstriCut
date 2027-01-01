@@ -98,6 +98,15 @@ let showMachine = false;
 const zeroOf = (axis) => showMachine ? 0 : Number(status.wco?.[axis]);
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 let previewSpan;
+const displayedXYZ = () => AXES.map(axis => $('w' + axis).value);
+$('copy-xyz').onclick = async () => {
+    try {
+        await navigator.clipboard.writeText(displayedXYZ().join(' '));
+    } catch {
+        notice = 'Could not copy XYZ.';
+        render();
+    }
+};
 function renderCoordinates() {
     $('units').textContent = 'Controller ' + (modal.units || '—');
     $('feed-rate').textContent = Number.isFinite(status.feedrate)
@@ -109,6 +118,7 @@ function renderCoordinates() {
                 // Without the work zero, the server's work position is only the machine position.
                 $('w' + axis).value = showMachine ? dim(status.mpos?.[axis]) : status.wco ? dim(status.wpos[axis]) : '—';
     }
+    $('copy-xyz').disabled = !displayedXYZ().every(value => NUMBER.test(value));
     if (status.mpos) $('position').textContent = 'Machine　' +
         ['x','y','z'].map(a => a.toUpperCase() + ' ' + dim(status.mpos[a])).join('  ') + ' ' + unit();
 }
@@ -522,9 +532,11 @@ function render() {
             : '';
     $('probe-note').textContent =
         note || (probe || pending ? '' : probeBlocker('measure'));
+    const haveOverrides = OVERRIDE_NAMES.every((_, i) => Number.isFinite(status.ov?.[i]));
+    for (const name of OVERRIDE_NAMES) showOverride(name);
     for (const el of all('[data-override], [data-presets]'))
         el.disabled =
-            !connected || !!fault || !Array.isArray(status.ov) || !!probe;
+            !connected || statusStale || !!fault || !haveOverrides || !!probe;
 
     $('file').disabled = loading || running();
     $('job').textContent =
@@ -600,6 +612,8 @@ function interrupt(reason) {
     warnMachine();
     clearTimeout(heartbeatTimer);
     statusStale = true;
+    status = { ...status, ov: [] };
+    $('feed-unconfirmed').hidden = $('spindle-unconfirmed').hidden = true;
     render();
     showRelay();
 }
@@ -836,10 +850,7 @@ socket.on('controller:state', (_, state) => {
     status = state.status || {};
     modal = state.parserstate?.modal || {};
     if (modal.wcs) $('wcs').value = showMachine ? 'Machine' : modal.wcs;
-    if (Array.isArray(status.ov)) {
-        for (const [i, key] of ['feed', 'rapid', 'spindle'].entries())
-            showOverride(key + 'Override', status.ov[i]);
-    }
+
     checkHomed();
     // A report sent before $H can still read Alarm. A failed homing sends its own ALARM line.
     if (machine === 'Alarm' && !homing) {
@@ -1770,39 +1781,41 @@ const PRESETS = {
     rapidOverride: [25, 50, 100],
     spindleOverride: [10, 25, 50, 75, 100, 125, 150, 175, 200],
 };
-// What was asked for, shown until the controller has had time to report it.
-const overrideAsked = {};
-function showOverride(name, percent) {
+const OVERRIDE_NAMES = Object.keys(PRESETS);
+socket.on('override:result', (type, confirmed) => {
+    $(type + '-unconfirmed').hidden = confirmed;
+});
+// Outside an edit the field always shows the controller's last reading.
+function showOverride(name) {
     const field = document.querySelector('[data-override="' + name + '"]');
-    const asked = overrideAsked[name];
-    if (asked && (asked.percent === percent || Date.now() > asked.until)) delete overrideAsked[name];
-    if (document.activeElement !== field) field.value = (overrideAsked[name]?.percent ?? percent) + '%';
+    const percent = status.ov?.[OVERRIDE_NAMES.indexOf(name)];
+    if (document.activeElement !== field)
+        field.value = connected && !statusStale && Number.isFinite(percent) ? percent + '%' : '';
 }
 function setOverride(name, value) {
     const percent = name === 'rapidOverride'
         ? PRESETS[name].reduce((a, b) => (Math.abs(b - value) < Math.abs(a - value) ? b : a))
         : Math.round(Math.max(10, Math.min(200, value)));
-    overrideAsked[name] = { percent, until: Date.now() + 2000 };
     cmd(name, percent);
     showOverride(name);
 }
 for (const [name, presets] of Object.entries(PRESETS)) {
     const field = document.querySelector('[data-override="' + name + '"]');
     const menu = document.querySelector('[data-presets="' + name + '"]');
-    let shown = '';
+    let edited = false;
+    field.oninput = () => { edited = true; };
     field.onfocus = () => {
-        shown = field.value;
+        edited = false;
         field.select();
     };
     field.onkeydown = (e) => {
-        if (e.key === 'Escape') field.value = shown;
+        if (e.key === 'Escape') edited = false;
         if (e.key === 'Enter' || e.key === 'Escape') field.blur();
     };
     field.onblur = () => {
         const text = field.value.trim().replace(/\s*%$/, '');
-        const old = Number.parseInt(shown, 10);
-        if (!field.disabled && NUMBER.test(text) && Number(text) !== old) setOverride(name, Number(text));
-        else field.value = shown;
+        if (!field.disabled && edited && NUMBER.test(text)) setOverride(name, Number(text));
+        else showOverride(name);
     };
     menu.replaceChildren(...presets.map((n) => new Option(n + '%', n)));
     // Nothing selected, so choosing any preset counts as a change.

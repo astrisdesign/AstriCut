@@ -7,6 +7,15 @@ export async function displayUnitsCase(page, sim, machineFile) {
     const value = (id) => page.locator('#' + id).inputValue();
     const text = (id) => page.locator('#' + id).innerText();
     const toggle = () => click('#display-units');
+    async function checkCopy() {
+        const xyz = await Promise.all(['wx', 'wy', 'wz'].map(value));
+        await click('#copy-xyz');
+        assert.equal(await page.evaluate(() => window.copiedXYZ), xyz.join(' '));
+    }
+    // Packaged simulator windows run in parallel and share the OS clipboard.
+    await page.evaluate(() => {
+        navigator.clipboard.writeText = async text => { window.copiedXYZ = text; };
+    });
     const motion = () => sim.trace.lines.filter(line => /^(G|\$J)/.test(line));
     await click('#home');
     await page.keyboard.press('Enter');
@@ -33,10 +42,11 @@ export async function displayUnitsCase(page, sim, machineFile) {
     async function capture(unit) {
         if (!shots) return;
         await mkdir(shots, { recursive: true });
-        for (const [width, height] of [[1440,900],[800,630]]) {
+        for (const [width, height] of [[1440,900],[540,410],[800,630]]) {
             await page.setViewportSize({ width, height });
             await page.screenshot({ path: shots + '/units-' + unit + '-' + width + '.png' });
             await click('#close-settings');
+            await page.locator('#copy-xyz').scrollIntoViewIfNeeded();
             await page.screenshot({ path: shots + '/panel-' + unit + '-' + width + '.png' });
             await click('[title="Tool offset settings"]');
         }
@@ -58,6 +68,9 @@ export async function displayUnitsCase(page, sim, machineFile) {
     const viewport = page.viewportSize() || await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     for (const width of [1600, 1440, 1200, 986, 900, 800, 700, 620, 561, 480, 400]) {
         await page.setViewportSize({ width, height: 700 });
+        const copy = await page.locator('#copy-xyz').boundingBox();
+        const z = await page.locator('[data-zero="Z"]').boundingBox();
+        assert(copy.x >= z.x + z.width && copy.x + copy.width <= width, 'copy placement at ' + width);
         assert.deepEqual(await page.evaluate(() => ['wx', 'wy', 'wz'].filter((id) => {
             const field = document.getElementById(id), was = field.value;
             field.value = '-48.11024';
@@ -94,11 +107,13 @@ export async function displayUnitsCase(page, sim, machineFile) {
     await page.waitForFunction(() => document.querySelector('#log').textContent.includes('$J='));
     // 0.254 mm is not a whole number of steps: the machine stops at -1.750.
     await page.waitForFunction(() => document.querySelector('#wx').value === '-0.06890');
+    await checkCopy();
     await page.locator('#clear').evaluate((button) => button.click());
     await sim.refresh?.();
     assert(sim.trace.lines.some(line => /^\$J=G91 G21 X-0\.254 /.test(line)));
     await toggle();
     assert.equal(await value('wx'), '-1.750');
+    await checkCopy();
     await click('[data-jog="X−"]');
     // Cleared traffic does not come back with the next line.
     await page.waitForFunction(() => document.querySelector('#log').textContent.split('$J=').length === 2);
@@ -123,6 +138,11 @@ export async function displayUnitsCase(page, sim, machineFile) {
     await page.locator('#wx').press('Enter');
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => /^50\.0+$/.test(document.querySelector('#wx').value));
+    await checkCopy();
+    await page.locator('#wcs').selectOption('Machine');
+    assert.notEqual(await value('wx'), '50.000');
+    await checkCopy();
+    await page.locator('#wcs').selectOption('G54');
     await click('#connect');
     await page.waitForFunction(() => document.querySelector('#machine').textContent === 'Disconnected');
     await page.evaluate(() => {

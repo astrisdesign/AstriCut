@@ -126,6 +126,7 @@ try {
                 reconnect: 'drop',
                 'power cut': 'power',
                 'pendant hold': 'pendant',
+                'shapeoko setup': 'coalesce-feed',
             }[name];
             const options = { sensor: { trip: -3.5, x: -1.5, y: -1.5 }, fault, locked: name === 'homing lock', split: name === 'split replies', speed: name === 'homing lock' ? 1 : 10 };
             const packaged = exe && await packagedCase(exe, options, port, simPort);

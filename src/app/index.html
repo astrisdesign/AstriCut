@@ -82,6 +82,12 @@
               <label><span>Z</span><input id="wz" value="—" readonly inputmode="decimal" autocomplete="off" aria-label="Position Z"></label
               ><button data-zero="Z" aria-label="Zero Z" title="Zero Z">∅</button>
             </div>
+            <button id="copy-xyz" aria-label="Copy XYZ" title="Copy XYZ" disabled>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="8" y="2" width="8" height="4" rx="1"/>
+                <path d="M8 4H5a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1h-3"/>
+              </svg>
+            </button>
           </div>
         </section>
       </article>
@@ -135,21 +141,24 @@
         </section>
         <section id="overrides">
           <details data-panel="overrides">
-            <summary>Job overrides</summary>
+            <summary>Job overrides
+              <small id="feed-unconfirmed" hidden>Feed override unconfirmed</small>
+              <small id="spindle-unconfirmed" hidden>Spindle override unconfirmed</small>
+            </summary>
             <div class="row">
               <div class="override">
                 <span>Feed</span
-                ><input data-override="feedOverride" value="100%" inputmode="numeric" autocomplete="off" aria-label="Feed override"
+                ><input data-override="feedOverride" inputmode="numeric" autocomplete="off" aria-label="Feed override"
                 ><select data-presets="feedOverride" aria-label="Feed override presets"></select>
               </div>
               <div class="override">
                 <span>Rapid</span
-                ><input data-override="rapidOverride" value="100%" inputmode="numeric" autocomplete="off" aria-label="Rapid override"
+                ><input data-override="rapidOverride" inputmode="numeric" autocomplete="off" aria-label="Rapid override"
                 ><select data-presets="rapidOverride" aria-label="Rapid override presets"></select>
               </div>
               <div class="override">
                 <span>Spindle</span
-                ><input data-override="spindleOverride" value="100%" inputmode="numeric" autocomplete="off" aria-label="Spindle override"
+                ><input data-override="spindleOverride" inputmode="numeric" autocomplete="off" aria-label="Spindle override"
                 ><select data-presets="spindleOverride" aria-label="Spindle override presets"></select>
               </div>
             </div>
