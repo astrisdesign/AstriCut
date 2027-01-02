@@ -561,9 +561,27 @@ self.onmessage = function ({ data }: { data: WorkerData }) {
         }
     };
 
+    // Programmed move endpoints, in millimetres at full precision, and the drawn vertex of each.
+    // Points that only approximate an arc are left out.
+    const points: number[] = [];
+    const pointVertices: number[] = [];
+    let pointsEnd = 0;
+    let firstStart: BasicPosition;
+    const addPoint = (vertex: number, { x, y, z }: BasicPosition): void => {
+        pointVertices.push(vertex);
+        points.push(x, y, z);
+    };
+
     const onData = () => {
         const vertexIndex = vertices.length / 3;
         pushUint32_1(frames, vertexIndex);
+
+        if (vertexIndex > pointsEnd) {
+            if (!pointsEnd) addPoint(0, firstStart);
+            addPoint(vertexIndex - 1, vm.position);
+            pointsEnd = vertexIndex;
+        }
+        if (!pointsEnd) firstStart = { ...vm.position };
 
         currentLines++;
         if (
@@ -1051,6 +1069,7 @@ self.onmessage = function ({ data }: { data: WorkerData }) {
         maxFeedrates,
         atcEnabled,
     });
+    firstStart = { ...vm.position };
 
     vm.on('data', (data: any) => {
         if (profiler) {
@@ -1198,6 +1217,8 @@ self.onmessage = function ({ data }: { data: WorkerData }) {
 
     const compactVertices = toCompactFloat32Array(tVertices);
     const compactFrames = toCompactUint32Array(tFrames);
+    const compactPoints = new Float64Array(points);
+    const compactPointVertices = new Uint32Array(pointVertices);
     const compactColorArray = toCompactFloat32Array(colorArray);
     const compactSavedColorsArray = toCompactFloat32Array(savedColorsArray);
 
@@ -1238,6 +1259,8 @@ self.onmessage = function ({ data }: { data: WorkerData }) {
         vertices: ArrayBuffer;
         paths: Path[];
         frames: ArrayBuffer;
+        points: ArrayBuffer;
+        pointVertices: ArrayBuffer;
         verticesLen: number;
         framesLen: number;
         colorArrayBuffer: ArrayBuffer;
@@ -1262,6 +1285,8 @@ self.onmessage = function ({ data }: { data: WorkerData }) {
         vertices: compactVertices.buffer,
         paths,
         frames: compactFrames.buffer,
+        points: compactPoints.buffer,
+        pointVertices: compactPointVertices.buffer,
         verticesLen: tVertices.length,
         framesLen: tFrames.length,
         colorArrayBuffer: compactColorArray.buffer,
@@ -1287,6 +1312,8 @@ self.onmessage = function ({ data }: { data: WorkerData }) {
     const transferList: ArrayBuffer[] = [
         compactVertices.buffer,
         compactFrames.buffer,
+        compactPoints.buffer,
+        compactPointVertices.buffer,
         compactColorArray.buffer,
         compactSavedColorsArray.buffer,
     ];

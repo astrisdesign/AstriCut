@@ -39,11 +39,13 @@
           ><button data-view="Fit">Fit</button>
         </div>
         <div id="canvas">
-          <small id="bounds"></small
+          <small id="time" role="timer" aria-label="Program time" hidden></small
+          ><small id="bounds"></small
+          ><small id="vertex" role="status" aria-label="Selected vertex" hidden></small
           ><canvas
             id="preview"
-            aria-label="XYZ toolpath. Drag to orbit, shift-drag to pan, scroll to zoom."
-            title="Drag to orbit · Shift-drag to pan · Scroll to zoom"
+            aria-label="XYZ toolpath. Click a vertex for its coordinates, drag to orbit, shift-drag to pan, scroll to zoom."
+            title="Click a vertex for its coordinates · Drag to orbit · Shift-drag to pan · Scroll to zoom"
           ></canvas>
           <p id="empty">Load a file to preview it</p>
           <div class="legend">

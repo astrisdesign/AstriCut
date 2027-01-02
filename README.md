@@ -38,6 +38,10 @@ AstriCut starts a background relay that holds the USB port and logs every byte. 
 
 The **Connection** panel shows the USB port and the state of the log. **Open logs** opens the log folder. **Release USB**, available after **Disconnect**, stops the relay so that another program can use the machine. After an AstriCut update that changes the relay, the panel says so: switch off the VFD, select **Release USB**, connect again and home.
 
+If the controller stops answering on USB, AstriCut says so within a few seconds. If the machine is moving, use the emergency stop, because **Stop** may not reach it. Otherwise switch off the VFD, select **Disconnect**, then **Connect**, and confirm the prompt: the old relay exits and a new one opens the port. If that fails, unplug the USB cable, plug it back in and connect again. Home afterwards. The port is never reopened and the controller never reset without that confirmation.
+
+The relay calls the port stuck when a write has not completed for 2 seconds (longer for a large write), or when a `?` has had no reply for 2 seconds. Grbl does not answer `?` while it homes, after a limit alarm until it is reset, or while it starts. In those cases only a write counts, except that 90 seconds of silence while homing is also a fault. The log and the status name the side that is stuck (`stuck`: `write` or `read`), with `writePendingMs`, `queuedBytes`, `pollUnansweredMs` and `sinceReceivedMs`. A reply clears it.
+
 If AstriCut disappears during a jog, the relay cancels the jog at once, and again after each `ok` until a sender returns. Grbl ignores a cancel until the jog runs, and a jog still in its buffer starts after the one before it has stopped. A new sender waits half a second for that. The relay never repeats a cancel on a timer: one that arrives just as a jog comes to rest can lock Grbl until a reset (seen once on the machine, 2026-12-31). A running program or spindle is not stopped.
 
 The relay holds the port at 115200 8N1 with DTR and RTS on, and one sender can connect to `127.0.0.1:23`. For another sender such as gSender, `start-grbltap.cmd` beside `AstriCut.exe` starts the same relay without AstriCut, and `start-grbltap.cmd status` prints its state.
@@ -141,7 +145,7 @@ Profiles are copied to the user's configuration folder only once. When a shipped
 
 ## Verification
 
-`.\build.cmd -Test` runs the unit tests, then 22 simulator cases twice against the packaged app, four at a time, each with its own ports and profile. A failure exits nonzero and prints the case, the job state and the last controller lines. To run some cases once: `ONLY` (names separated by commas), `ROUNDS` and `WORKERS` are environment variables of `bench/acceptance.mjs`, and `ASTRICUT_PACKAGE_EXE` names the app.
+`.\build.cmd -Test` runs the unit tests, then 25 simulator cases twice against the packaged app, four at a time, each with its own ports and profile. A failure exits nonzero and prints the case, the job state and the last controller lines. To run some cases once: `ONLY` (names separated by commas), `ROUNDS` and `WORKERS` are environment variables of `bench/acceptance.mjs`, and `ASTRICUT_PACKAGE_EXE` names the app.
 
 The simulator is an emulator of a Shapeoko 5 Pro, built from measurements on the machine: its Grbl settings, BitSetter trip and overtravel, feed hold and jog-cancel deceleration, silent homing and reset behaviour. The app, the development launchers and the test cases all use it, and it also runs on its own for other senders. See [emulator/README.md](emulator/README.md).
 
@@ -150,7 +154,7 @@ On Linux, install the dependencies with Yarn 1.22.22 and Node 24.21.0, build, th
 ```bash
 bench/node_modules/.bin/playwright-core install chromium
 node bench/acceptance.mjs
-node --test bench/jog.test.mjs bench/program-checks.test.mjs emulator/grblsim.test.mjs
+node --test bench/jog.test.mjs bench/program-checks.test.mjs bench/run-time.test.mjs emulator/grblsim.test.mjs
 yarn test --runInBand
 ```
 
@@ -172,7 +176,9 @@ The bar under the toolpath holds **Start**/**Pause**, **Stop**, the work system 
 
 The simulated BitSetter trips at machine Z −144.144 mm within 10 mm of X −1.5, Y −1221.5, as measured. Moves run in real time; see [emulator/README.md](emulator/README.md) to speed them up. Automatic in-file tool changes are not supported.
 
-Open `fixtures/terraces.nc` for a nonplanar preview. Drag to orbit, Shift-drag to pan, scroll to zoom, and Fit to recenter. Thick orange lines are remaining cuts, thin lines are completed cuts, and dashed lines are rapid moves. The file row shows the current line and percent complete. [Desktop workstation](docs/screenshots/workstation-1440.png) · [Compact workstation](docs/screenshots/workstation-800.png).
+Open `fixtures/terraces.nc` for a nonplanar preview. Drag to orbit, Shift-drag to pan, scroll to zoom, and Fit to recenter. Click a vertex, the programmed end of a move or arc, to mark it with a white dot and show its X, Y and Z at the top right of the toolpath in the display units. These are the program's own work coordinates, whichever of G54 to G59 it selects. Click empty space to clear it. Thick orange lines are remaining cuts, thin lines are completed cuts, and dashed lines are rapid moves. The file row shows the current line. [Desktop workstation](docs/screenshots/workstation-1440.png) · [Compact workstation](docs/screenshots/workstation-800.png).
+
+The top left of the toolpath shows the program's estimated duration, percent complete and time remaining. All three are in time, not lines. The estimate follows Grbl's planner: the controller's maximum rates, acceleration, junction deviation and arc tolerance (`$11`, `$12`, `$100`-`$122`), rapids, arcs, dwells, corner slowdown and the present feed and rapid overrides. Before connecting it uses the machine profile and the Shapeoko 5 Pro's settings. While a job runs, the number of moves waiting in the controller shows which move is being cut, and a clock counts within that move. The clock stops in a hold or pause. 100% appears only when the job has finished. After **Stop** the place is kept until the next start. A later start begins at that line's place in the program. Not counted: travel from where the machine stands to the first position, the approach and dwell of a later start, moves in machine coordinates (`G53`, `G28`, `G30`), `M0` pauses, and the spindle start after a pause.
 
 ### Shapeoko file checks and handover
 

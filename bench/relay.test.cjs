@@ -172,6 +172,145 @@ test('a failed serial write identifies the original raw chunk', async t => {
     assert.equal(failure.receipt, events.find(e => e.hex === '3f').ns);
 });
 
+// A controller port that the test can block. Replies are pushed by the test.
+async function stuckRig(t, { complete = true, answer } = {}) {
+    const taps = [], writes = [];
+    const serial = new Duplex({
+        read() {},
+        write(data, _, done) {
+            writes.push(data.toString('latin1'));
+            if (complete) done();
+            answer?.(data.toString('latin1'), serial);
+        },
+    });
+    let opens = 0;
+    const relay = await bridge(0, () => { opens++; return serial; }, {
+        record(dir, data, ns, time, extra) { if (dir === 'tap') taps.push({ data, ...extra }); },
+    });
+    const sender = connect(relay.server.address().port);
+    t.after(() => { sender.destroy(); relay.server.close(); });
+    await once(sender, 'connect');
+    // The first reply ends the allowance for a controller that is still starting.
+    serial.push('\r\nGrbl 1.1f\r\n');
+    await once(sender, 'data');
+    return { serial, relay, sender, taps, writes, opens: () => opens, stuck: () => taps.filter(e => /stuck/.test(e.data)) };
+}
+
+test('a write that never completes is reported as a stuck write side', async t => {
+    const rig = await stuckRig(t, { complete: false });
+    rig.sender.write('?');
+    await until(() => rig.writes.length === 1);
+    rig.sender.write(Buffer.from([0x18]));
+    await sleep(2600);
+    assert.equal(rig.stuck().length, 1);
+    const { data, stuck, writePendingMs, queuedBytes } = rig.stuck()[0];
+    assert.match(data, /stuck, write side: write pending \d+ ms, 2 bytes queued/);
+    assert.equal(stuck, 'write');
+    assert.ok(writePendingMs >= 2000 && writePendingMs < 2600, writePendingMs);
+    assert.equal(queuedBytes, 2);
+    assert.equal(rig.relay.health().stuck, 'write');
+    assert.ok(rig.relay.health().sinceReceivedMs >= 2000);
+    // It only reports: same port, nothing sent by the relay itself.
+    assert.equal(rig.opens(), 1);
+    assert.deepEqual(rig.writes, ['?']);
+    assert.ok(rig.relay.connected());
+});
+
+test('a status request without a reply is reported as a stuck read side, until a reply comes', async t => {
+    const rig = await stuckRig(t);
+    rig.sender.write('?');
+    await sleep(2600);
+    assert.equal(rig.stuck().length, 1);
+    assert.equal(rig.stuck()[0].stuck, 'read');
+    assert.match(rig.stuck()[0].data, /stuck, read side: write pending 0 ms, 0 bytes queued/);
+    // Stop does not hide the fault.
+    rig.sender.write(Buffer.from([0x18]));
+    await sleep(600);
+    assert.equal(rig.relay.health().stuck, 'read');
+    assert.equal(rig.opens(), 1);
+    assert.deepEqual(rig.writes, ['?', '\x18']);
+    rig.serial.push('<Idle|MPos:0.000,0.000,0.000>\r\n');
+    await until(() => rig.relay.health().stuck === null);
+    assert.match(rig.stuck().at(-1).data, /no longer stuck/);
+});
+
+test('homing in silence is not a fault, a dead port after homing is', async t => {
+    const rig = await stuckRig(t);
+    rig.sender.write('$G\n$H\n?');
+    await until(() => rig.writes.join('').includes('?'));
+    rig.serial.push('[GC:G0]\r\nok\r\n'); // Answers $G, not $H.
+    await sleep(100);
+    rig.sender.write('?');
+    await sleep(3500);
+    assert.deepEqual(rig.stuck(), []);
+    assert.equal(rig.relay.health().stuck, null);
+    rig.serial.push('<Home|MPos:0.000,0.000,0.000>\r\nok\r\n');
+    await sleep(100);
+    rig.sender.write('?');
+    await until(() => rig.relay.health().stuck === 'read');
+});
+
+test('only an unexplained silence is a stuck read side', () => {
+    const watch = require('../relay/watch.cjs');
+    let now = 0, port;
+    const start = () => { now = 0; port = watch(() => now); reply('\r\nGrbl 1.1f\r\n'); };
+    const send = text => port.sent(Buffer.from(text, 'latin1'))();
+    const reply = text => port.reply(Buffer.from(text, 'latin1'));
+    const run = ms => {
+        for (const end = now + ms; now < end;) {
+            now += 250;
+            if (port.check()) return now;
+        }
+        return null;
+    };
+    start();
+    send('!'); // A feed hold at rest answers nothing.
+    assert.equal(run(60000), null);
+    send('?');
+    assert.ok(run(10000));
+
+    start(); // Homing, with the line split and a real-time byte inside it.
+    send('$');
+    send('?H');
+    send('\n?');
+    assert.equal(run(45000), null);
+    assert.ok(run(50000), 'a port that dies while homing is found in the end');
+
+    start(); // A reset ends homing, and the controller then gets time to start.
+    send('$H\n');
+    send('\x18?');
+    assert.equal(run(4500), null);
+    assert.ok(run(1000));
+
+    start(); // Repeated resets do not put the report off.
+    let found = null;
+    for (let i = 0; i < 10 && !found; i++) {
+        send('\x18?');
+        found = run(1000);
+    }
+    assert.ok(found <= 6000, found);
+
+    start(); // After a limit alarm Grbl answers nothing until a reset.
+    reply('ALARM:1\r\n[MSG:Reset to continue]\r\n');
+    send('?');
+    assert.equal(run(60000), null);
+    send('\x18?');
+    assert.ok(run(6000));
+
+    start(); // The computer slept between a request and its reply.
+    send('?');
+    now += 3600000;
+    assert.equal(port.check(), null);
+    reply('<Idle>\r\n');
+    assert.equal(run(5000), null);
+
+    start(); // A reply can overtake the completion of its own write.
+    const done = port.sent(Buffer.from('?'));
+    reply('<Idle>\r\n');
+    done();
+    assert.equal(run(5000), null);
+});
+
 test('Windows package survives an app replacement with one upstream connection', {
     skip: process.platform !== 'win32',
 }, async t => {
@@ -218,4 +357,88 @@ test('Windows package survives an app replacement with one upstream connection',
     assert.equal((await launch()).pid, first.pid);
     await echo();
     assert.equal(opens, 1);
+});
+
+// The app's side of the relay, with the Shapeoko's USB port replaced by a TCP port.
+function appRelay(dir, device) {
+    const stub = path.join(dir, 'serialport.cjs'), out = path.join(dir, 'app-relay.cjs');
+    fs.writeFileSync(stub, 'exports.SerialPort = { list: async () => [{ path: ' + JSON.stringify(device) + ', friendlyName: "Shapeoko" }] };');
+    require('esbuild').buildSync({ entryPoints: ['src/server/services/relay/index.js'], platform: 'node', bundle: true,
+        alias: { serialport: stub }, outfile: out });
+    return require(out);
+}
+const running = pid => { try { return process.kill(pid, 0); } catch { return false; } };
+
+test('Connect replaces a relay with a stuck port, and nothing else does', {
+    skip: process.platform !== 'win32',
+}, async t => {
+    const pids = new Set(), env = { ...process.env };
+    const dir = temp(t, () => {
+        for (const pid of pids) if (running(pid)) process.kill(pid);
+        for (const name of ['LOCALAPPDATA', 'ASTRICUT_RELAY_DIR']) {
+            if (env[name] === undefined) delete process.env[name];
+            else process.env[name] = env[name];
+        }
+    });
+    await promisify(execFile)(process.execPath, ['bench/package-relay.cjs', path.join(dir, 'app')]);
+    process.env.LOCALAPPDATA = dir;
+    process.env.ASTRICUT_RELAY_DIR = path.join(dir, 'app', 'relay');
+    let opens = 0, answering = true;
+    const sim = net.createServer(socket => {
+        opens++;
+        socket.on('error', () => {});
+        socket.write('\r\nGrbl 1.1f\r\n');
+        socket.on('data', data => { if (answering && data.includes('?')) socket.write('<Idle>\r\n'); });
+    }).listen(0, '127.0.0.1');
+    await once(sim, 'listening');
+    t.after(() => sim.close());
+    const reserve = net.createServer().listen(0, '127.0.0.1');
+    await once(reserve, 'listening');
+    const machine = { connection: { port: reserve.address().port } };
+    await new Promise(resolve => reserve.close(resolve));
+    const device = 'tcp:' + sim.address().port;
+    const app = appRelay(dir, device);
+    const status = async () => {
+        const info = await app.relayStatus(machine.connection.port);
+        if (info) pids.add(info.pid);
+        return info;
+    };
+
+    assert.equal(await app.usbToOpen(machine), device);
+    await app.startRelay(machine);
+    const first = await status();
+    const sender = connect(machine.connection.port);
+    sender.on('error', () => {});
+    await once(sender, 'connect');
+    sender.write('?');
+    await once(sender, 'data');
+    assert.equal(await app.usbToOpen(machine), null);
+
+    answering = false;
+    sender.write('?');
+    await sleep(4000);
+    const stuck = await status();
+    assert.equal(stuck.stuck, 'read');
+    assert.equal(stuck.pid, first.pid);
+    assert.equal(opens, 1, 'the port must not be opened again by itself');
+    assert.equal(await app.usbToOpen(machine), device, 'Connect asks first');
+    assert.equal(opens, 1);
+    await assert.rejects(app.startRelay(machine), /sender is still connected/);
+    sender.destroy();
+    await sleep(700);
+
+    // A relay that does not exit keeps the port to itself.
+    const kill = t.mock.method(process, 'kill', () => true);
+    await assert.rejects(app.startRelay(machine), /did not exit/);
+    kill.mock.restore();
+    assert.equal(opens, 1);
+
+    answering = true;
+    await app.startRelay(machine);
+    const second = await status();
+    assert.notEqual(second.pid, first.pid);
+    assert.equal(running(first.pid), false);
+    assert.equal(second.stuck, null);
+    assert.equal(opens, 2);
+    assert.equal(await app.usbToOpen(machine), null);
 });

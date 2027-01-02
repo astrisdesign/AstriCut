@@ -237,7 +237,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
         await waitText('name', name);
         await click('#run');
         await waitText('job', 'Finished');
-        assert.match(await page.locator('#progress').innerText(), /^Line (\d+) of \1 · 100%$/);
+        assert.match(await page.locator('#progress').innerText(), /^Line (\d+) of \1$/);
         await waitText('units', 'G20');
     };
     // Escape leaves the machine alone.
@@ -482,7 +482,7 @@ export async function setupCase(page, sim, sensor, machineFile) {
     assert(await page.locator('#run').isEnabled());
     assert(await page.locator('#error-detail').isHidden());
     assert.equal(await page.locator('#job').innerText(), 'Stopped');
-    assert.match(await page.locator('#progress').innerText(), /^Line [1-9]\d* of \d+ · /);
+    assert.match(await page.locator('#progress').innerText(), /^Line [1-9]\d* of \d+$/);
     // A finished job that leaves the tool low says both.
     await home();
     await waitText('probe-note', 'Homed');

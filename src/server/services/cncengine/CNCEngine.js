@@ -584,7 +584,7 @@ class CNCEngine {
                 }
                 // Opening USB can spin the spindle, so the operator confirms it first.
                 try {
-                    const usb = await usbToOpen(machine);
+                    const usb = this.connection?.isOpen() ? null : await usbToOpen(machine);
                     if (usb && !options.openUsb) {
                         callback({ usb });
                         return;
