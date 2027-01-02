@@ -12,6 +12,7 @@ export function drawPreview(text, ready, fail) {
             new Float32Array(data.colorArrayBuffer),
             data.info.fileModal === 'G20' ? 'in' : 'mm',
             new Uint32Array(data.frames),
+            { mm: new Float64Array(data.points), vertex: new Uint32Array(data.pointVertices) },
         );
     };
     worker.postMessage({
@@ -23,7 +24,10 @@ export function drawPreview(text, ready, fail) {
     });
 }
 
-export function viewer(canvas) {
+// A press that moves further than this, in pixels, is a drag. A click selects a vertex this near.
+const DRAG = 4, REACH = 8;
+// onSelect gets the program's [x, y, z] of the selected vertex in millimetres, or null.
+export function viewer(canvas, onSelect) {
     const ctx = canvas.getContext('2d');
     const views = {
         Iso: [-0.65, 0.54],
@@ -34,6 +38,8 @@ export function viewer(canvas) {
     let vertices,
         rapids, cuts,
         frames,
+        points,
+        selected = -1,
         gridUnit = 1,
         doneLines = 0,
         center,
@@ -56,19 +62,10 @@ export function viewer(canvas) {
     function schedulePaint() {
         frame ??= requestAnimationFrame(paint);
     }
-    function paint() {
-        cancelAnimationFrame(frame);
-        frame = undefined;
+    const view = () => [yaw, pitch, dx, dy];
+    function projection([yaw, pitch, dx, dy] = view()) {
         const w = canvas.clientWidth,
             h = canvas.clientHeight;
-        const dpi = window.devicePixelRatio || 1;
-        const width = Math.round(w * dpi), height = Math.round(h * dpi);
-        if (canvas.width !== width) canvas.width = width;
-        if (canvas.height !== height) canvas.height = height;
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.clearRect(0, 0, width, height);
-        ctx.scale(dpi, dpi);
-        if (!vertices) return;
         const s = (Math.min(w, h) * 0.41 * scale) / radius;
         const [cy, sy, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
         function project(x, y, z) {
@@ -86,6 +83,54 @@ export function viewer(canvas) {
                 vertices[i + 2] - center[2],
             );
         }
+        // Grows toward the viewer.
+        function depth(i) {
+            return vertices[i + 2] * sp - (vertices[i] * sy + vertices[i + 1] * cy) * cp;
+        }
+        return { s, project, point, depth };
+    }
+    // The programmed vertex nearest to a screen position, or -1. Of those drawn on the same spot, the front one.
+    function pick(x, y, from) {
+        if (!vertices) return -1;
+        const { point, depth } = projection(from);
+        const { vertex } = points;
+        let found = -1, least = REACH ** 2, spot;
+        for (let n = 0; n < vertex.length; n++) {
+            const at = point(3 * vertex[n]);
+            const distance = (at[0] - x) ** 2 + (at[1] - y) ** 2;
+            if (distance < least) [found, least, spot] = [n, distance, at];
+        }
+        if (found < 0) return -1;
+        let front = depth(3 * vertex[found]);
+        for (let n = 0; n < vertex.length; n++) {
+            const at = point(3 * vertex[n]);
+            if (Math.abs(at[0] - spot[0]) > 1 || Math.abs(at[1] - spot[1]) > 1) continue;
+            const near = depth(3 * vertex[n]);
+            // Ignore differences that are only Float32 rounding.
+            if (near > front + radius * 1e-6) [found, front] = [n, near];
+        }
+        return found;
+    }
+    function select(n) {
+        if (n === selected) return;
+        selected = n;
+        onSelect?.(n < 0 ? null : Array.from(points.mm.subarray(3 * n, 3 * n + 3)));
+        schedulePaint();
+    }
+    function paint() {
+        cancelAnimationFrame(frame);
+        frame = undefined;
+        const w = canvas.clientWidth,
+            h = canvas.clientHeight;
+        const dpi = window.devicePixelRatio || 1;
+        const width = Math.round(w * dpi), height = Math.round(h * dpi);
+        if (canvas.width !== width) canvas.width = width;
+        if (canvas.height !== height) canvas.height = height;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+        ctx.scale(dpi, dpi);
+        if (!vertices) return;
+        const { s, project, point } = projection();
         const step = gridUnit * 10 ** Math.floor(Math.log10(radius / gridUnit));
         const extent = Math.ceil(radius / step) * step;
         ctx.lineWidth = 0.8;
@@ -156,6 +201,15 @@ export function viewer(canvas) {
             ctx.stroke();
             ctx.fillText(axis, ax + 2, ay - 2);
         }
+        if (selected >= 0) {
+            ctx.beginPath();
+            ctx.arc(...point(3 * points.vertex[selected]), 5, 0, 2 * Math.PI);
+            ctx.fillStyle = '#fff';
+            ctx.strokeStyle = '#1c2225';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.fill();
+        }
     }
     canvas.onpointerdown = (e) => {
         canvas.setPointerCapture(e.pointerId);
@@ -164,6 +218,8 @@ export function viewer(canvas) {
             y: e.clientY,
             pan: e.shiftKey || e.button !== 0,
         };
+        // The view turns from the first pixel, so a click is matched with what was under it when pressed.
+        if (!drag.pan) drag.click = { id: e.pointerId, x: e.clientX, y: e.clientY, view: view() };
     };
     canvas.oncontextmenu = (e) => e.preventDefault();
     canvas.onpointermove = (e) => {
@@ -172,6 +228,7 @@ export function viewer(canvas) {
             y = e.clientY - drag.y;
         drag.x = e.clientX;
         drag.y = e.clientY;
+        if (drag.click && Math.hypot(drag.x - drag.click.x, drag.y - drag.click.y) > DRAG) drag.click = null;
         if (drag.pan) {
             dx += x;
             dy += y;
@@ -181,6 +238,12 @@ export function viewer(canvas) {
         }
         schedulePaint();
     };
+    canvas.onpointerup = (e) => {
+        const click = drag?.click;
+        if (click?.id !== e.pointerId) return;
+        const box = canvas.getBoundingClientRect();
+        select(pick(click.x - box.left, click.y - box.top, click.view));
+    };
     canvas.onlostpointercapture = () => {
         drag = null;
     };
@@ -188,6 +251,7 @@ export function viewer(canvas) {
         'wheel',
         (e) => {
             e.preventDefault();
+            if (drag) drag.click = null;
             scale = Math.max(
                 0.05,
                 Math.min(100, scale * Math.exp(-e.deltaY * 0.001)),
@@ -224,12 +288,15 @@ export function viewer(canvas) {
             }, Math.max(100, 4 * (performance.now() - begun)))));
         },
         clear() {
+            select(-1);
             vertices = rapids = cuts = frames = null;
             doneLines = 0;
             paint();
         },
-        load(v, c, f) {
+        load(v, c, f, p) {
+            select(-1);
             vertices = v;
+            points = p;
             rapids = [];
             cuts = [];
             for (let i = 0; i < v.length; i += 6)

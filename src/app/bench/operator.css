@@ -231,7 +231,31 @@ form input {
     touch-action: none;
     cursor: grab;
 }
-#bounds {
+#vertex {
+    position: absolute;
+    top: 0.3rem;
+    right: 0.4rem;
+    padding: 0.2rem 0.3rem;
+    border-radius: 4px;
+    background: #1c2225d9;
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+    white-space: pre;
+}
+#time {
+    position: absolute;
+    top: 0.3rem;
+    left: 0.4rem;
+    padding: 0.2rem 0.3rem;
+    border-radius: 4px;
+    background: #1c2225d9;
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+    white-space: pre;
+}
+#bounds,
+#time,
+#vertex {
     z-index: 1;
     pointer-events: none;
 }

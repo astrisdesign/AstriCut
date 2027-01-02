@@ -74,5 +74,5 @@ jobs:
       - run: npm --prefix bench ci
       - run: bench/node_modules/.bin/playwright-core install --with-deps chromium
       - run: npm run build
-      - run: node --test bench/jog.test.mjs bench/program-checks.test.mjs emulator/grblsim.test.mjs && yarn test --runInBand
+      - run: node --test bench/jog.test.mjs bench/program-checks.test.mjs bench/run-time.test.mjs emulator/grblsim.test.mjs && yarn test --runInBand
       - run: node bench/acceptance.mjs

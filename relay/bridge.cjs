@@ -1,12 +1,13 @@
 const net = require('node:net');
 const { once } = require('node:events');
+const watch = require('./watch.cjs');
 
 // Reserve the TCP endpoint before touching DTR. A probe on the data port
 // would itself become a sender and cause a cancel on disconnect.
 async function bridge(port, open, log, warming = false) {
     if (!warming) await warm();
     const { record } = log;
-    let client, waiting, controller, ready = false, cancelling = false, failed = false, tail = '';
+    let client, waiting, controller, watching, ready = false, cancelling = false, failed = false, tail = '';
     const server = net.createServer(socket => {
         socket.on('error', err => drop(socket, err.message));
         if (!ready || client || (waiting && !waiting.destroyed)) return socket.destroy();
@@ -46,7 +47,11 @@ async function bridge(port, open, log, warming = false) {
         try {
             if (target) {
                 if (target.writableLength > 65536) throw Error('Output stalled');
-                target.write(data, failure);
+                const done = dir === 'rx' ? watching.sent(data) : () => {};
+                target.write(data, err => {
+                    done();
+                    failure(err);
+                });
             }
         } catch (err) {
             queueMicrotask(() => failure(err));
@@ -76,6 +81,7 @@ async function bridge(port, open, log, warming = false) {
     // Grbl ignores a cancel until the jog runs, and says ok once it does. So without a sender, cancel after every ok.
     // Never cancel on a timer: a cancel that arrives as a jog comes to rest can lock Grbl until a reset.
     function reply(data) {
+        watching.reply(data);
         forward('tx', data, client);
         if (client) return;
         tail = (tail + data.toString('latin1')).slice(-4096);
@@ -91,12 +97,23 @@ async function bridge(port, open, log, warming = false) {
         server.close();
         throw err;
     }
+    watching = watch();
+    const timer = setInterval(() => {
+        const was = watching.status().stuck, stuck = watching.check(controller.writableLength);
+        if (stuck === was) return;
+        const detail = { ...watching.status(), queuedBytes: controller.writableLength };
+        record('tap', stuck ? 'Controller port stuck, ' + stuck + ' side: write pending ' + detail.writePendingMs + ' ms, ' +
+            detail.queuedBytes + ' bytes queued, status request unanswered ' + detail.pollUnansweredMs + ' ms, last byte received ' +
+            (detail.sinceReceivedMs === null ? 'never' : detail.sinceReceivedMs + ' ms ago')
+            : 'Controller port no longer stuck', undefined, undefined, detail);
+    }, 250).unref();
+    server.on('close', () => clearInterval(timer));
     controller.on('error', fatal);
     controller.on('close', () => fatal(Error('closed')));
     controller.on('data', reply);
     ready = true;
     record('tap', 'Controller open');
-    return { server, connected: () => !!client };
+    return { server, connected: () => !!client, health: () => ({ ...watching.status(), queuedBytes: controller.writableLength }) };
 }
 
 // Compile and page in the accept, forward and reply paths before the controller is opened.

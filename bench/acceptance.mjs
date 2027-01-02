@@ -11,6 +11,9 @@ import { displayUnitsCase } from './display-units-case.mjs';
 import { setupCase } from './shapeoko-case.mjs';
 import { packagedCase, writeConfig } from './packaged-case.mjs';
 import { longProgramCase } from './long-program-case.mjs';
+import { reloadCase } from './reload-case.mjs';
+import { timeCase } from './time-case.mjs';
+import { vertexCase } from './vertex-case.mjs';
 import { jogCase, keyCase, lockCase, spindleCase } from './jog-case.mjs';
 import { simulator } from '../emulator/simulator.mjs';
 
@@ -68,6 +71,9 @@ const cases = [
     'long program',
     'key bindings',
     'display units',
+    'vertex selection',
+    'program time',
+    'reload same file',
     'clean',
     'buffer pressure',
     'error on line',
@@ -194,6 +200,12 @@ try {
                     await lineResumeCase(page, sim, name.endsWith('abort'));
                 } else if (name === 'display units') {
                     await displayUnitsCase(page, sim, machineFile);
+                } else if (name === 'vertex selection') {
+                    await vertexCase(page, sim);
+                } else if (name === 'program time') {
+                    await timeCase(page, sim);
+                } else if (name === 'reload same file') {
+                    await reloadCase(page, sim);
                 } else if (name === 'shapeoko setup') {
                     await setupCase(page, sim, sensor, machineFile);
                 } else if (name === 'jogging') {

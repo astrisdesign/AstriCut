@@ -63,18 +63,23 @@ export async function findDevice(list = SerialPort.list) {
 }
 
 // Resolves to the USB port that must be opened first, or null when the machine can be connected.
+// A relay with a stuck port must let go of it and open it again.
 export async function usbToOpen(machine) {
     const { port } = machine.connection;
-    if (!bundled(machine) || await relayStatus(port) || await portTaken(port)) return null;
+    if (!bundled(machine)) return null;
+    const status = await relayStatus(port);
+    if (status ? !status.stuck : await portTaken(port)) return null;
     return findDevice();
 }
 
 export async function startRelay(machine) {
     const device = await findDevice();
+    // Ask again: the port may have recovered while the operator was confirming.
+    if ((await relayStatus(machine.connection.port))?.stuck) await stopRelay(machine);
     try {
         await run(device, machine.connection.port);
     } catch (err) {
-        throw new Error(/access denied/i.test(err.message) ? device + ' is in use by another program. Close it' : err.message);
+        throw new Error(/access denied/i.test(err.message) ? device + ' is in use. Close any other program that uses it, or unplug the USB cable and plug it back in' : err.message);
     }
 }
 
@@ -88,6 +93,16 @@ export async function relayInfo(machine) {
     return { ...status, outdated: !!latest && status.version !== latest };
 }
 
+function alive(pid) {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (err) {
+        return err.code !== 'ESRCH';
+    }
+}
+
+// Resolves once the relay process has gone. Until then it can still hold the USB port.
 export async function stopRelay(machine) {
     const { port } = machine.connection;
     for (let i = 0; ; i++) {
@@ -97,11 +112,15 @@ export async function stopRelay(machine) {
         // Let the log reach the disk, unless the disk is what fails.
         if (!status.pending || i > 20) {
             process.kill(status.pid);
-            break;
+            // Windows cannot end a process while its driver holds on to a write.
+            for (let j = 0; alive(status.pid); j++) {
+                if (j > 100) throw new Error('The USB relay did not exit, so the port was not opened again. Unplug the USB cable, plug it back in, then select Connect');
+                await wait(50);
+            }
+            return;
         }
         await wait(50);
     }
-    for (let i = 0; i < 40 && await relayStatus(port); i++) await wait(50);
 }
 
 export function openLogs(directory) {

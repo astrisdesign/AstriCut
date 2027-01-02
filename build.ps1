@@ -65,7 +65,7 @@ if ($Zip) { Invoke-Step 'Archive' {
 } }
 if ($Test) {
     Invoke-Step 'Unit tests' {
-        node --test bench/relay.test.cjs bench/jog.test.mjs bench/program-checks.test.mjs emulator/grblsim.test.mjs
+        node --test bench/relay.test.cjs bench/jog.test.mjs bench/program-checks.test.mjs bench/run-time.test.mjs emulator/grblsim.test.mjs
         if (-not $LASTEXITCODE) { node node_modules/jest/bin/jest.js --config jest.config.js }
     }
     Invoke-Step 'Packaged simulator cases' {

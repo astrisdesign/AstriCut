@@ -3,6 +3,7 @@ import { resolveLine, resumeLead } from './line-resume.mjs';
 import { io } from 'socket.io-client';
 import { viewer, drawPreview } from './preview.js';
 import { inspectProgram, startIssue } from './program-checks.mjs';
+import { machineFor, progressClock, clockText } from './run-time.mjs';
 import { loadProgram, saveProgram } from './file-store.js';
 import { AXES, goToMoves, holdTarget, jogFeed, stepMove, words } from './jog.mjs';
 const $ = (id) => document.getElementById(id);
@@ -44,6 +45,8 @@ let status = {},
     homing = false,
     homingSince = 0;
 let notice = '';
+// The background relay that holds the USB port and logs its traffic.
+let relay = null;
 let probe,
     pending,
     timer,
@@ -97,7 +100,14 @@ function showDraft(id, mm) {
 let showMachine = false;
 const zeroOf = (axis) => showMachine ? 0 : Number(status.wco?.[axis]);
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
-let previewSpan;
+let previewSpan, vertex;
+function renderVertex() {
+    $('vertex').hidden = !vertex;
+    // A sum of relative moves can end just below zero. Show that as 0, not −0.
+    $('vertex').textContent = vertex
+        ? AXES.map((axis, i) => axis.toUpperCase() + ' ' + dim(vertex[i]).replace(/^-(?=[0.]+$)/, '')).join('  ') + ' ' + unit()
+        : '';
+}
 const displayedXYZ = () => AXES.map(axis => $('w' + axis).value);
 $('copy-xyz').onclick = async () => {
     try {
@@ -146,6 +156,7 @@ function renderDimensions() {
     $('offset').title = 'Offset must be a number within ±' + Number(dim(300, 6)) + ' ' + unit();
     $('offset').setAttribute('aria-label', 'Tool offset (' + unit() + ')');
     if (previewSpan) $('bounds').textContent = previewSpan.map(n => dim(n, 2)).join(' × ') + ' ' + unit();
+    renderVertex();
     showHotkeys();
 }
 $('display-units').onclick = () => {
@@ -360,7 +371,49 @@ function linePlan() {
 function mapJob(index = 0, prefix = 0) {
     jobName = prefix ? file.name + ' · line ' + (index + 1) : file?.name;
     mapping = prefix ? Array(prefix).fill(null).concat(fullMapping.filter(i => i >= index)) : fullMapping;
+    runClock.job(mapping, prefix ? index : 0);
+    renderTime();
 }
+// Program time. A worker estimates it for the controller's settings and the present overrides.
+const runClock = progressClock();
+let timeWorker, timedFor, timeTimer, sent = null, answeredBefore = null, plannerSize = 14, ticked = performance.now();
+function estimateTime(text) {
+    const machine = machineFor(controllerSettings, machineProfile?.controllerSettings, status.ov);
+    const key = JSON.stringify(machine);
+    if (text === undefined) {
+        if (!timeWorker || key === timedFor) return;
+    } else {
+        timeWorker?.terminate();
+        runClock.set(null);
+        timeWorker = new Worker(new URL('./time-worker.js', import.meta.url), { type: 'module' });
+        timeWorker.onmessage = ({ data }) => {
+            runClock.set(data);
+            renderTime();
+        };
+        timeWorker.onerror = (event) => log('Could not estimate the program time: ' + event.message);
+    }
+    timedFor = key;
+    timeWorker.postMessage({ text, machine });
+}
+// Overrides change in steps. Wait for the last one.
+function retime() {
+    clearTimeout(timeTimer);
+    timeTimer = setTimeout(estimateTime, 300);
+}
+function renderTime() {
+    const now = runClock.read();
+    $('time').hidden = !now;
+    const text = now ? 'Duration ' + clockText(now.total) + '\nComplete ' + now.percent + '%\nRemaining ' + clockText(now.left) : '';
+    if ($('time').textContent !== text) $('time').textContent = text;
+}
+setInterval(() => {
+    const now = performance.now(), seconds = (now - ticked) / 1000;
+    ticked = now;
+    // A dwell reports Idle.
+    if (workflow !== 'running' || statusStale || fault || !['Run', 'Idle'].includes(machine)) return;
+    runClock.tick(seconds);
+    renderTime();
+}, 250);
 async function setFile(loaded, save = false) {
     if (!loaded) return;
     const worker = new Worker(new URL('./program-worker.js', import.meta.url), { type: 'module' });
@@ -385,6 +438,8 @@ async function setFile(loaded, save = false) {
     selected = live = acknowledged = -1;
     resolved = null;
     list.load(source);
+    sent = answeredBefore = null;
+    estimateTime(file.text);
     mapJob();
     const warnings = program.warnings;
     $('program-warnings').textContent = warnings.join(' ');
@@ -405,7 +460,9 @@ function all(selector) {
 }
 function render() {
     $('machine').textContent = connected
-        ? homing
+        ? relay?.stuck
+            ? 'USB stuck'
+            : homing
             ? 'Homing'
             : statusStale && machine
             ? 'No status'
@@ -414,7 +471,7 @@ function render() {
             : machine || 'Synchronizing'
         : 'Disconnected';
     $('connect').textContent = connected ? 'Disconnect' : 'Connect';
-    $('connect').disabled = !socket.connected || !machineProfile || opening || (running() && connected);
+    $('connect').disabled = !socket.connected || !machineProfile || opening || (running() && connected && !relay?.stuck);
     $('machine-profile').disabled = connected;
     $('simulated').hidden = !machineProfile?.simulated;
     const startBlocked =
@@ -540,7 +597,7 @@ function render() {
 
     $('file').disabled = loading || running();
     $('job').textContent =
-        fault ||
+        [stuckAdvice(), fault].filter(Boolean).join(' · ') ||
         notice ||
         (running()
             ? spindleWait ? 'Spindle starting · the job continues in 5 seconds'
@@ -557,7 +614,10 @@ function render() {
                     : 'Load a file to start.'));
     showHotkeys();
 }
-const camera = viewer($('preview'));
+const camera = viewer($('preview'), (point) => {
+    vertex = point;
+    renderVertex();
+});
 camera.grid(factor());
 document.querySelectorAll('[data-view]').forEach((button) => {
     button.onclick = () => camera.fit(button.dataset.view);
@@ -571,8 +631,8 @@ function draw() {
     showProgress();
     drawPreview(
         file.text,
-        (vertices, colors, units, frames) => {
-            previewSpan = camera.load(vertices, colors, frames);
+        (vertices, colors, units, frames, points) => {
+            previewSpan = camera.load(vertices, colors, frames, points);
             renderDimensions();
             $('empty').hidden = true;
         },
@@ -625,6 +685,7 @@ function selectMachine(id) {
     $('machine-profile').value = machineProfile.id;
     $('endpoint').textContent = machineProfile.connection.host + ':' + machineProfile.connection.port;
     tool = JSON.parse(localStorage.getItem('astricut.tool.' + machineProfile.id) || 'null');
+    retime();
     $('jog-speed').replaceChildren(...machineProfile.jogSpeeds.map((s) => new Option(s.name, s.name)));
     selectSpeed(machineProfile.defaultJogSpeed);
     render();
@@ -788,6 +849,7 @@ socket.on('controller:settings', (_, reported) => {
     rates = Object.fromEntries(AXES.map((axis, i) =>
         [axis, Number(controllerSettings['$11' + i] ?? machineProfile?.controllerSettings?.['$11' + i])]));
     warnMachine();
+    retime();
 });
 socket.on('connect', () => {
     loadConfig();
@@ -833,6 +895,7 @@ socket.on('controller:heartbeat', (contact) => {
         statusStale = true;
         leave();
         render();
+        showRelay();
     }, 1500);
     // Grbl rounds to whole motor steps, so a settled jog may miss its target slightly.
     if (jogging && ['Idle', 'Alarm'].includes(machine) && Date.now() - jogging.sent > 700) {
@@ -847,7 +910,10 @@ socket.on('controller:state', (_, state) => {
     connected = true;
     const before = machine;
     machine = state?.status?.activeState || '';
+    const overrides = String(status.ov);
     status = state.status || {};
+    if (String(status.ov) !== overrides) retime();
+    followTime();
     modal = state.parserstate?.modal || {};
     if (modal.wcs) $('wcs').value = showMachine ? 'Machine' : modal.wcs;
 
@@ -880,8 +946,17 @@ socket.on('controller:state', (_, state) => {
     if (waiting && machine === 'Idle') finish();
     render();
 });
+// The status is one report older than the sender's count that comes with it, so it goes with the count before.
+function followTime() {
+    const free = status.buf?.planner;
+    if (free > plannerSize || (free && machine === 'Idle')) plannerSize = free;
+    if (workflow !== 'idle' && answeredBefore) runClock.report(answeredBefore, Number.isFinite(free) ? plannerSize - free : undefined);
+    answeredBefore = sent;
+}
 function finish() {
     waiting = false;
+    runClock.finish();
+    renderTime();
     sessionStorage.removeItem('astricut.active');
     sessionStorage.setItem('astricut.finished', 'Finished');
     clearTimeout(progressTimer);
@@ -1048,6 +1123,7 @@ function openMachine(openUsb) {
             if (err?.usbFault) {
                 fault = err.message + '.';
                 render();
+                showRelay();
                 return;
             }
             if (err) {
@@ -1066,8 +1142,6 @@ function openMachine(openUsb) {
         },
     );
 }
-// The background relay that holds the USB port and logs its traffic.
-let relay = null;
 function showRelay() {
     if (!machineProfile || machineProfile.simulated) {
         relay = null;
@@ -1075,20 +1149,31 @@ function showRelay() {
         return;
     }
     socket.emit('relay:get', machineProfile.id, (info) => {
+        const changed = relay?.stuck !== info?.stuck;
         relay = info;
         renderRelay();
+        if (changed) render();
     });
+}
+function stuckAdvice() {
+    return relay?.stuck && 'The controller is not answering on USB. If the machine is moving, use the emergency stop: Stop may not reach it. ' +
+        'Otherwise switch off the VFD, then ' + (connected ? 'select Disconnect and Connect' : 'select Connect') +
+        '. If that fails, unplug the USB cable, plug it back in and connect again. Home afterwards.';
 }
 function renderRelay() {
     $('relay').hidden = !relay;
     if (!relay) return;
-    $('relay-state').textContent = 'USB ' + relay.device + ' · ' + (relay.error ? 'Log fault: ' + relay.error
+    $('relay-state').textContent = 'USB ' + relay.device + ' · ' + (relay.stuck === 'write' ? 'Stuck: a write has waited ' + Math.round(relay.writePendingMs / 1000) + ' s'
+        : relay.stuck ? 'Stuck: no reply for ' + Math.round(relay.pollUnansweredMs / 1000) + ' s'
+        : relay.error ? 'Log fault: ' + relay.error
         : relay.dropped ? relay.dropped + ' log records lost'
         : relay.outdated ? 'Relay update ready. Release USB, then connect.' : 'Logging');
     $('relay-stop').disabled = connected;
     $('relay-stop').title = connected ? 'Disconnect first' : 'Lets another program use the machine';
 }
 setInterval(showRelay, 10000);
+// Without status reports, find out soon whether the port is stuck.
+setInterval(() => { if (connected && statusStale) showRelay(); }, 1000);
 $('relay-logs').onclick = () => socket.emit('relay:logs', machineProfile.id);
 $('relay-stop').onclick = async () => {
     if (!(await ask('Release USB? This can reset the controller and spin the spindle. Confirm the VFD is off.')) || connected) return;
@@ -1100,6 +1185,8 @@ $('relay-stop').onclick = async () => {
 };
 $('file').onchange = async (e) => {
     const f = e.target.files[0];
+    // The browser reports no change when the same file is picked again, so forget this one.
+    e.target.value = '';
     if (!f || loading || running()) return;
     if (f.size > 38_000_000) {
         $('job').textContent = 'File exceeds the 38 MB simulator job limit.';
@@ -1131,10 +1218,7 @@ function showProgress(sender) {
         ? 'Line ' +
           done.toLocaleString() +
           ' of ' +
-          total.toLocaleString() +
-          ' · ' +
-          Math.floor((100 * done) / total) +
-          '%'
+          total.toLocaleString()
         : '';
     camera.progress(total ? done : 0);
     $('legend-done').hidden = !done;
@@ -1143,6 +1227,7 @@ function showProgress(sender) {
 // The sender reports every line. Show the latest one at most 10 times a second.
 let progressTimer;
 socket.on('sender:status', (sender) => {
+    if (sender?.name === jobName && sender.sent) sent = { sent: sender.sent, received: sender.received };
     // The sender rewinds when a job ends. Keep showing how far it got.
     if (file && sender?.name === jobName && (sender.received || !progress.done)) {
         const physical = mapping[Math.min(mapping.length, sender.received) - 1];
@@ -1175,6 +1260,7 @@ $('line-resume').onclick = async () => {
 };
 function startSource(index, lead) {
     const origin = JSON.stringify(status.wco), wcs = modal.wcs;
+    sent = answeredBefore = null;
     mapJob(index, lead.length);
     if (lead.length) sessionStorage.setItem('astricut.lineResume', JSON.stringify([file.name, index, lead.length]));
     else sessionStorage.removeItem('astricut.lineResume');
