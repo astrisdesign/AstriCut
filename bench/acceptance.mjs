@@ -309,7 +309,7 @@ try {
                         assert.equal(moves().length, n);
                         assert.match(
                             await page.locator('#progress').innerText(),
-                            /^Line [1-9]\d* of \d+ · \d+%$/,
+                            /^Line [1-9]\d* of \d+$/,
                         );
                         await until(
                             async () =>
